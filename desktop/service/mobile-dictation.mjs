@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { localAvailable, localConfig, localTranscribe } from './local-dictation.mjs';
+import { handyConfig, handyModel, handyTranscribe } from './handy-dictation.mjs';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { parse } from 'dotenv';
@@ -8,11 +9,12 @@ export const AUDIO_LIMIT = 8 * 1024 * 1024;
 export const RECORDING_SECONDS = 120;
 const PROMPT = 'Transcribe speech verbatim in its original language(s). Preserve code-switching, names and technical terms. Do not translate or summarize.';
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
+export const PROVIDERS = ['local', 'handy', 'openai', 'openrouter', 'off'];
 const formats = { 'audio/webm': 'webm', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg', 'audio/wav': 'wav' };
 
 export class MobileDictation {
-  constructor(repo, { fetcher = fetch, env = process.env, localRunner = localTranscribe, localStatus = localAvailable, providerChoice = () => null } = {}) {
-    this.providerChoice = providerChoice; this.localRunner = localRunner; this.localStatus = localStatus;
+  constructor(repo, { fetcher = fetch, env = process.env, localRunner = localTranscribe, localStatus = localAvailable, handyRunner = handyTranscribe, handyStatus = handyModel, providerChoice = () => null } = {}) {
+    this.providerChoice = providerChoice; this.localRunner = localRunner; this.localStatus = localStatus; this.handyRunner = handyRunner; this.handyStatus = handyStatus;
     this.repo = repo; this.fetcher = fetcher; this.env = env;
     this.jobs = new Map(); this.controllers = new Map(); this.rates = new Map(); this.closed = false;
   }
@@ -24,23 +26,25 @@ export class MobileDictation {
     const key = provider === 'openrouter' ? router : provider === 'openai' ? openai : null;
     const configuredProvider = keys.MRMAK_TRANSCRIBE_PROVIDER?.trim().toLowerCase() || (router ? 'openrouter' : 'openai');
     const modelOverride = configuredProvider === provider ? keys.MRMAK_TRANSCRIBE_MODEL?.trim() : null;
-    return { provider, key, local: localConfig(this.repo, keys), model: modelOverride || (provider === 'openrouter' ? 'openai/gpt-4o-transcribe' : 'gpt-4o-transcribe') };
+    return { provider, key, local: localConfig(this.repo, keys), handy: handyConfig(keys), model: modelOverride || (provider === 'openrouter' ? 'openai/gpt-4o-transcribe' : 'gpt-4o-transcribe') };
   }
   async initializeProvider(settings, existing) {
-    if (['local', 'openai', 'openrouter', 'off'].includes(settings.transcribeProvider)) return false;
+    if (PROVIDERS.includes(settings.transcribeProvider)) return false;
     const keys = { ...this.env, ...parse(await readFile(path.join(this.repo, '.env'), 'utf8').catch(() => '')) };
     const explicit = keys.MRMAK_TRANSCRIBE_PROVIDER?.trim().toLowerCase();
     // Preserve the effective pre-0.5.1 provider. New installations never choose
     // a billed service merely because an API key exists for another feature.
     const previous = keys.OPENROUTER_API_KEY || keys.OPENROUTER_KEY ? 'openrouter' : keys.OPENAI_API_KEY || keys.OPENAI_KEY ? 'openai' : 'off';
-    settings.transcribeProvider = explicit ? (['local', 'openai', 'openrouter', 'off'].includes(explicit) ? explicit : 'off') : existing ? previous : 'local';
+    settings.transcribeProvider = explicit ? (PROVIDERS.includes(explicit) ? explicit : 'off') : existing ? previous : 'local';
     return true;
   }
   async status() {
     const config = await this.config();
     const keys = { ...this.env, ...parse(await readFile(path.join(this.repo, '.env'), 'utf8').catch(() => '')) };
+    const handy = await this.handyStatus(config.handy);
     const providers = [
       { id: 'local', label: 'Local Whisper · Free', available: await this.localStatus(config.local), detail: 'Runs on your computer. No API charges.' },
+      handy ? { id: 'handy', label: 'Handy · Free', available: true, detail: `Runs ${handy.name} in Handy on your computer. No API charges.` } : { id: 'handy', label: 'Handy · Free', available: false, detail: 'Runs a model downloaded in Handy (handy.computer) on your computer. No API charges.' },
       { id: 'openai', label: 'OpenAI · Paid', available: !!(keys.OPENAI_API_KEY || keys.OPENAI_KEY), detail: 'Uses your OpenAI API credit.' },
       { id: 'openrouter', label: 'OpenRouter · Paid', available: !!(keys.OPENROUTER_API_KEY || keys.OPENROUTER_KEY), detail: 'Uses your OpenRouter API credit.' },
       { id: 'off', label: 'Off', available: true, detail: 'Microphone dictation disabled.' },
@@ -83,7 +87,9 @@ export class MobileDictation {
     if (rate.count >= 6) fail('Please wait a minute before transcribing another recording.', 429);
     const config = await this.config();
     if (config.provider === 'local' && !await this.localStatus(config.local)) fail('Local Whisper is not installed. Run the local dictation setup on your computer.', 503);
-    if (config.provider !== 'local' && !config.key) fail('Voice input needs OPENROUTER_API_KEY or OPENAI_API_KEY in the computer workspace .env. Your keyboard microphone still works.', 503);
+    if (config.provider === 'handy' && !await this.handyStatus(config.handy)) fail('Handy is not installed or has no downloaded model. Install Handy and download a model in it.', 503);
+    if (config.provider === 'handy' && mime !== 'audio/wav') fail('Handy reads WAV recordings. Reload this page and record again.', 415);
+    if (!['local', 'handy'].includes(config.provider) && !config.key) fail('Voice input needs OPENROUTER_API_KEY or OPENAI_API_KEY in the computer workspace .env. Your keyboard microphone still works.', 503);
     // Recheck after the asynchronous config read, before reserving a paid request.
     if (!authorized() || this.closed) fail('This phone is disconnected.', 401);
     const completed = this.jobs.get(key);
@@ -116,9 +122,9 @@ export class MobileDictation {
     this.jobs.set(key, job);
     return job.promise;
   }
-  async call({ provider, key, model, local }, audio, mime, signal) {
-    if (provider === 'local') {
-      const result = await this.localRunner(local, audio, formats[mime], signal);
+  async call({ provider, key, model, local, handy }, audio, mime, signal) {
+    if (provider === 'local' || provider === 'handy') {
+      const result = provider === 'local' ? await this.localRunner(local, audio, formats[mime], signal) : await this.handyRunner(handy, audio, signal);
       const text = typeof result?.text === 'string' ? result.text.trim() : '';
       if (!text) fail('No speech was recognized. Try recording again.', 422);
       if (text.length > 60000) fail('The transcript is too long for one message.', 413);

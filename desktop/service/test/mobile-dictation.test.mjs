@@ -12,7 +12,7 @@ const request = (id = randomUUID(), bytes = audio, extra = {}) => Object.assign(
 async function fixture(t, options = {}) {
   const repo = await mkdtemp(path.join(os.tmpdir(), 'mrmak-dictation-'));
   const calls = [];
-  const dictation = new MobileDictation(repo, { env: { OPENROUTER_API_KEY: 'test-key', MRMAK_TRANSCRIBE_PROVIDER: 'openrouter' }, fetcher: async (url, options) => { calls.push({ url, options }); return Response.json({ text: ' A spoken thought. ' }); }, ...options });
+  const dictation = new MobileDictation(repo, { env: { OPENROUTER_API_KEY: 'test-key', MRMAK_TRANSCRIBE_PROVIDER: 'openrouter' }, fetcher: async (url, options) => { calls.push({ url, options }); return Response.json({ text: ' A spoken thought. ' }); }, handyStatus: async () => null, ...options });
   t.after(() => dictation.close()); return { dictation, calls, repo };
 }
 
@@ -101,4 +101,22 @@ test('uninstalled local engine and silence never fall back to cloud', async t =>
   dictation.localStatus = async () => true; dictation.localRunner = async () => ({ text: '' });
   await assert.rejects(dictation.transcribe(request(), 'phone'), error => error.status === 422);
   assert.equal(calls.length, 0);
+});
+
+test('Handy transcribes a WAV with its downloaded model, refuses other formats and never falls back to cloud', async t => {
+  const runs = [];
+  const { dictation, calls } = await fixture(t, { env: { OPENAI_API_KEY: 'unused-key', MRMAK_TRANSCRIBE_PROVIDER: 'handy' }, handyStatus: async () => ({ id: 'parakeet-tdt-0.6b-v3', name: 'Parakeet V3' }),
+    handyRunner: async (config, bytes) => { runs.push({ config, bytes }); return { text: ' Olá, Handy. ', model: 'parakeet-tdt-0.6b-v3' }; } });
+  const status = await dictation.status();
+  assert.equal(status.provider, 'handy'); assert.equal(status.available, true);
+  assert.match(status.providers.find(item => item.id === 'handy').detail, /Parakeet V3 in Handy/);
+  const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVE'), Buffer.alloc(32)]);
+  assert.deepEqual(await dictation.transcribe(request(randomUUID(), wav, { 'content-type': 'audio/wav' }), 'desktop'), { text: 'Olá, Handy.' });
+  assert.deepEqual(runs[0].bytes, wav); assert.match(runs[0].config.exe, /handy/i);
+  await assert.rejects(dictation.transcribe(request(), 'desktop'), error => error.status === 415 && /WAV/.test(error.message));
+  dictation.handyStatus = async () => null;
+  const missing = await dictation.status();
+  assert.equal(missing.available, false);
+  await assert.rejects(dictation.transcribe(request(randomUUID(), wav, { 'content-type': 'audio/wav' }), 'phone'), error => error.status === 503 && /Handy/.test(error.message));
+  assert.equal(calls.length, 0); assert.equal(runs.length, 1);
 });

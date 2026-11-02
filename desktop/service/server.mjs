@@ -23,7 +23,7 @@ import { body, equalSecret, json, publicError, readJson, realFile, saveJson, sec
 import { ProjectAdapterRegistry } from './project-adapters/registry.mjs';
 import { KnowledgeManager, MarkdownKnowledgeProvider } from './knowledge/providers.mjs';
 import { IntegrationManager } from './integrations/manager.mjs';
-import { MobileDictation } from './mobile-dictation.mjs';
+import { MobileDictation, PROVIDERS } from './mobile-dictation.mjs';
 import { MobileGateway } from './mobile.mjs';
 import { ConversationTranscripts } from './mobile-transcript.mjs';
 import { ConversationMedia } from './conversation-media.mjs';
@@ -69,7 +69,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
   if (await dictation.initializeProvider?.(settings, savedSettings !== null)) await saveJson(settingsPath, settings);
   dictation.providerChoice = () => settings.transcribeProvider || null;
   const chooseDictation = async provider => {
-    if (!['local', 'openai', 'openrouter', 'off'].includes(provider)) throw Object.assign(new Error('Choose a supported speech-to-text provider.'), { status: 400 });
+    if (!PROVIDERS.includes(provider)) throw Object.assign(new Error('Choose a supported speech-to-text provider.'), { status: 400 });
     settings.transcribeProvider = provider; await saveSettings();
     const info = await dictation.status();
     broadcast('settings', { settings }); broadcast('dictation', { dictation: info });

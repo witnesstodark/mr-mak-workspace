@@ -44,7 +44,7 @@ test('paired phone and desktop share persisted dictation choice, reject untruste
   await mkdir(path.join(repo, 'workspace')); await mkdir(path.join(repo, 'ui'));
   await writeFile(path.join(repo, 'workspace/workspace.json'), '{"entities":[]}');
   const options = () => ({ repo, uiDir: path.join(repo, 'ui'), mcpOptions: { home: repo, env: {} }, mobileOptions: {
-    dictation: new MobileDictation(repo, { env: { OPENAI_API_KEY: 'private-test-key', OPENROUTER_API_KEY: 'private-router-key' }, localStatus: async () => true }),
+    dictation: new MobileDictation(repo, { env: { OPENAI_API_KEY: 'private-test-key', OPENROUTER_API_KEY: 'private-router-key' }, localStatus: async () => true, handyStatus: async () => null }),
     transport: { probe: async () => ({ ready: true }), enable: async origin => ({ origin }), disable: async () => {} },
   } });
   let service = await createService(options());
@@ -54,7 +54,7 @@ test('paired phone and desktop share persisted dictation choice, reject untruste
     assert.equal((await desktop('invalid')).status, 400);
     await desktop('openai');
     const info = await (await desktop()).json();
-    assert.equal(info.provider, 'openai'); assert.equal(info.providers.length, 4);
+    assert.equal(info.provider, 'openai'); assert.deepEqual(info.providers.map(item => item.id), ['local', 'handy', 'openai', 'openrouter', 'off']);
     assert.ok(!JSON.stringify(info).includes('private-test-key'));
     await service.mobile.enable();
     const qr = await service.mobile.newPairing();
