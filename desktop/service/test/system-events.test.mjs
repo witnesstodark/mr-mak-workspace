@@ -67,3 +67,24 @@ test('Codex 0.163 transcripts read completed message items and hide injected ins
   // A Codex chat imported from Claude Code keeps its paste tags.
   assert.equal(transcriptMessages([{ type: 'event_msg', payload: { type: 'user_message', message: '<pasted_content id="ab12">\nHello\n</pasted_content id="ab12">' } }], 'codex')[0].text, 'Hello');
 });
+
+// Recorded from Claude Code 2.1 (Opus 5.5): a message sent mid-turn and a narration block.
+test('Claude chats show messages sent mid-turn and narration, but not hidden thinking', () => {
+  const sign = kind => Buffer.from(`\x08\x04\x12\xe3\x08\x0a\x11\x08\x14\x18\x02\x38\x01\x42\x09${kind}`, 'latin1').toString('base64');
+  const records = [
+    { type: 'user', uuid: 'u1', parentUuid: null, timestamp: '2026-11-26T00:25:00Z', message: { role: 'user', content: '7A, prefer nearby targets' } },
+    { type: 'assistant', uuid: 'a1', parentUuid: 'u1', timestamp: '2026-11-26T00:25:17Z', message: { id: 'm1', role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: sign('thinking') }, { type: 'text', text: 'The general is not a unit.' }] } },
+    { type: 'attachment', uuid: 'q1', parentUuid: 'a1', isSidechain: false, timestamp: '2026-11-26T00:26:43Z', attachment: { type: 'queued_command', prompt: 'That reads as if the general boards the transport', commandMode: 'prompt', origin: { kind: 'human' }, humanTurn: true } },
+    { type: 'attachment', uuid: 'q2', parentUuid: 'q1', isSidechain: false, timestamp: '2026-11-26T00:26:50Z', attachment: { type: 'queued_command', prompt: '<task-notification>\n<task-id>b1</task-id>\n<summary>Build finished</summary>\n</task-notification>', commandMode: 'task-notification', origin: { kind: 'task-notification' } } },
+    { type: 'assistant', uuid: 'a2', parentUuid: 'q2', timestamp: '2026-11-26T00:27:20Z', message: { id: 'm2', role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'thinking', thinking: 'Sorry for the confusion: the troop boards, the general decides.', signature: sign('narration') }, { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'dotnet test' } }] } },
+    { type: 'assistant', uuid: 'a3', parentUuid: 'a2', timestamp: '2026-11-26T00:27:30Z', message: { id: 'm3', role: 'assistant', content: [{ type: 'thinking', thinking: 'Private reasoning the terminal does not show.', signature: sign('thinking') }, { type: 'text', text: 'Tests pass.' }] } },
+  ];
+  const messages = transcriptMessages(records, 'claude', Infinity).map(item => [item.role, item.text]);
+  assert.deepEqual(messages, [
+    ['user', '7A, prefer nearby targets'],
+    ['assistant', 'The general is not a unit.'],
+    ['user', 'That reads as if the general boards the transport'],
+    ['assistant', 'Sorry for the confusion: the troop boards, the general decides.'],
+    ['assistant', 'Tests pass.'],
+  ]);
+});
