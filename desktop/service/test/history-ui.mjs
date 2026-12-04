@@ -62,9 +62,16 @@ try {
   const saved = JSON.parse(await readFile(path.join(repo, '.mrmak/sessions.json'), 'utf8'));
   assert.deepEqual(saved.map(s => s.nativeId), ids);
   await service.close();
-  await start(); await service.sessions.restore();
+  await start(); await service.sessions.restore(chats[1].id);
+  // Only the selected tab starts its CLI with the app; the others start when opened.
+  assert.deepEqual(service.sessions.list().filter(s => s.status === 'running').map(s => s.id), [chats[1].id]);
+  assert.equal(launches.length, 5);
   await page.goto(service.urls.chats);
   await page.locator('.chat-tab').first().waitFor();
+  for (const chat of [chats[0], chats[2]]) {
+    await page.locator(`[data-chat-tab="${chat.id}"] .chat-tab-select`).click();
+    await page.locator('.xterm-rows').filter({ hasText: ids[chats.indexOf(chat)] }).waitFor();
+  }
   assert.deepEqual(service.sessions.list().map(s => s.nativeId), ids);
   assert.equal(service.sessions.list().every(s => s.status === 'running'), true);
   assert.equal(service.sessions.get(chats[0].id).pinned, true);

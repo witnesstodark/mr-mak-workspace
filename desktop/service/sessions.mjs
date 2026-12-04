@@ -101,14 +101,21 @@ export class Sessions extends EventEmitter {
     return items.sort((a, b) => Number(b.pinned) - Number(a.pinned) || rank(a) - rank(b) || a.tabOrder - b.tabOrder);
   }
   active() { return this.list().filter(item => item.open); }
-  async restore() {
-    // Open windows immediately; restore their terminals in the background.
-    for (const session of this.items.values()) {
-      if (this.closed) return;
-      if (!session.open) continue;
-      try { await this.resume(session.id); }
-      catch (error) { session.restoreError = error.message; session.status = 'stopped'; this.changed(session); }
-    }
+  // Open tabs come back at once, but only the selected one starts its CLI: every
+  // running chat holds an agent process and its MCP servers. The others start
+  // when the owner opens them (wake), or through any explicit resume.
+  async restore(selectedId) {
+    const open = this.active();
+    const selected = open.some(item => item.id === selectedId) ? selectedId : open[0]?.id;
+    for (const session of this.items.values()) if (session.open && !session.process) session.deferred = true;
+    if (selected) await this.wake(selected);
+  }
+  async wake(id) {
+    const session = this.items.get(id);
+    if (!session?.deferred || this.closed) return;
+    session.deferred = false;
+    try { await this.resume(id); }
+    catch (error) { session.restoreError = error.message; session.status = 'stopped'; this.changed(session); }
   }
   get(id) {
     const session = this.items.get(id);
@@ -728,6 +735,7 @@ export class Sessions extends EventEmitter {
     nativeConversationId(nativeId);
     if (this.closed) throw new Error('Mr. Mak is shutting down');
     const session = this.get(id);
+    session.deferred = false;
     if (session.stopping) await session.stopping;
     if (session.process) return publicSession(session);
     if (!session.open && this.active().length >= 80) throw new Error('Close a tab before opening another.');
