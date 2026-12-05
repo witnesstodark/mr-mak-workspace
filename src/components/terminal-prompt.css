@@ -17,5 +17,5 @@
 .conversation-prompt-own{display:flex;align-items:center;gap:10px;padding:5px 6px 5px 10px;border:1px solid color-mix(in srgb,var(--pink) 45%,transparent);border-radius:8px;background:var(--pink-dim)}
 .conversation-prompt-own>span{display:grid;place-items:center;flex-shrink:0;width:20px;height:20px;border-radius:6px;background:var(--pink);color:var(--on-accent);font-size:10px}
 .conversation-prompt-own input{flex:1;min-width:0;padding:4px 2px;border:0;background:transparent;color:var(--text-bright);font-size:12px;outline:none}
-.conversation-prompt .conversation-prompt-own button{flex-shrink:0;padding:5px 11px;border:1px solid color-mix(in srgb,var(--pink) 45%,transparent);border-radius:7px;background:var(--surface-solid);color:var(--pink);font-size:11px;font-weight:600}
+.conversation-prompt .conversation-prompt-own button{flex-shrink:0;width:auto;padding:5px 11px;border:1px solid color-mix(in srgb,var(--pink) 45%,transparent);border-radius:7px;background:var(--surface-solid);color:var(--pink);font-size:11px;font-weight:600}
 .conversation-prompt .conversation-prompt-own button:disabled{opacity:.5;cursor:default}
