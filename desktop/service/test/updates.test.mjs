@@ -125,6 +125,18 @@ test('a conflict changes nothing, goes to an agent chat and its merge is then bu
   assert.equal(await git(local, 'rev-parse', 'main'), ready.commit);
 });
 
+test('updates merge into the owner\'s app branch when one is set', async () => {
+  const { local, updates, builds } = await fixture();
+  await git(local, 'branch', 'app');
+  const main = await git(local, 'rev-parse', 'main');
+  updates.settings = () => ({ updateCheck: false, updateBranch: 'app' });
+  const view = await updates.prepare();
+  assert.equal(view.state, 'ready'); assert.equal(view.branch, 'app');
+  assert.equal(builds.length, 1);
+  assert.equal(await git(local, 'rev-parse', 'main'), main, 'main is not touched');
+  assert.equal(await git(local, 'merge-base', '--is-ancestor', 'upstream/main', 'app').then(() => true), true);
+});
+
 test('nothing new upstream means no build', async () => {
   const { local, updates, builds } = await fixture();
   await git(local, 'fetch', '-q', 'upstream'); await git(local, 'merge', '-q', '--no-edit', 'upstream/main');

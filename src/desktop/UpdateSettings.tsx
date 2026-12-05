@@ -25,7 +25,7 @@ export default function UpdateSettings() {
     {update && <div className="update-status" role="status">
       {update.state === 'checking' && <p>Checking {upstream}…</p>}
       {(update.state === 'current' || update.state === 'idle') && <p>{update.checkedAt ? `Up to date with ${upstream} · checked ${time(update.checkedAt)}.` : 'Not checked yet.'}</p>}
-      {update.state === 'available' && <><p><strong>{update.behind} new {update.behind === 1 ? 'commit' : 'commits'}</strong> on {upstream}. Update now merges them into a copy of your main, runs the tests and builds the installer there. Your checkout, its branch and uncommitted files are not touched.</p>
+      {update.state === 'available' && <><p><strong>{update.behind} new {update.behind === 1 ? 'commit' : 'commits'}</strong> on {upstream}. Update now merges them into a copy of your {update.branch}, runs the tests and builds the installer there. Your checkout, its branch and uncommitted files are not touched.</p>
         <button type="button" disabled={busy} onClick={() => void act('prepare')}>Update now</button></>}
       {update.state === 'preparing' && <><p>{update.step}… This takes several minutes; you can keep working.</p><button type="button" className="link" onClick={() => void showLog()}>Show log</button></>}
       {update.state === 'conflict' && <><p>The update conflicts with your changes in {update.conflicts.length === 1 ? 'this file' : `these ${update.conflicts.length} files`}. Nothing was changed.</p>
@@ -42,7 +42,7 @@ export default function UpdateSettings() {
       {update.state === 'installing' && <p>{update.step}…</p>}
       {(update.state === 'failed' || update.state === 'unavailable') && <><p className="update-note">{update.error}</p>{update.state === 'failed' && <button type="button" className="link" onClick={() => void showLog()}>Show log</button>}</>}
       {!running && update.state !== 'ready' && update.state !== 'available' && update.state !== 'conflict' && <button type="button" disabled={busy} onClick={() => void act('check')}>Check now</button>}
-      {update.ahead > 0 && !running && <p>Your main has {update.ahead} {update.ahead === 1 ? 'commit' : 'commits'} of its own; updates keep them.</p>}
+      {update.ahead > 0 && !running && <p>Your {update.branch} has {update.ahead} {update.ahead === 1 ? 'commit' : 'commits'} of its own; updates keep them.</p>}
     </div>}
     {error && <p className="update-note" role="alert">{error}</p>}
   </section>

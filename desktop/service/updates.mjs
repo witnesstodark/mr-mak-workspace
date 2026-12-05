@@ -1,13 +1,13 @@
 // Updates from the official repository without touching the owner's own work.
 //
 // A check only fetches and counts the new upstream commits. An update, always
-// started by the owner, merges them into the local main inside a separate
-// worktree (.mrmak/update-worktree), runs the tests and builds the installer
-// there. The checkout the owner works in, its branch and its uncommitted files
-// are never touched. A conflict stops the update with nothing changed and can be
-// handed to an agent chat. Only a clean, tested and built merge moves main, and
-// only when main is not open with uncommitted changes. Installing restarts the app,
-// so it waits for the owner's confirmation.
+// started by the owner, merges them into the local main (or settings.updateBranch)
+// inside a separate worktree (.mrmak/update-worktree), runs the tests and builds
+// the installer there. The checkout the owner works in, its branch and its
+// uncommitted files are never touched. A conflict stops the update with nothing
+// changed and can be handed to an agent chat. Only a clean, tested and built merge
+// moves that branch, and only when it is not open with uncommitted changes.
+// Installing restarts the app, so it waits for the owner's confirmation.
 import { execFile, spawn } from 'node:child_process';
 import { appendFile, mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -17,6 +17,7 @@ import { readJson, saveJson } from './util.mjs';
 
 const run = promisify(execFile);
 const CHECK_EVERY = 6 * 60 * 60 * 1000, FIRST_CHECK = 2 * 60 * 1000;
+// The official repository's branch; the local branch the app is built from is settings.updateBranch.
 const BRANCH = 'main', INSTALLED = 'MRMAK-UPDATE-INSTALLED';
 const KEPT = ['state', 'behind', 'ahead', 'checkedAt', 'error', 'conflicts', 'commit', 'installer', 'note', 'remote', 'head', 'alerted'];
 
@@ -77,8 +78,10 @@ export class Updates {
     return this;
   }
 
+  // The local branch the app is built from: main, or the owner's own app branch.
+  get branch() { return this.settings().updateBranch || BRANCH; }
   get enabled() { return this.settings().updateCheck !== false; }
-  view() { return { ...this.status, enabled: this.enabled, worktree: this.worktree, log: this.log, canInstall: isWindows }; }
+  view() { return { ...this.status, enabled: this.enabled, worktree: this.worktree, log: this.log, canInstall: isWindows, branch: this.branch }; }
 
   // Automatic mode only checks: soon after start, then every few hours.
   schedule() {
@@ -123,7 +126,7 @@ export class Updates {
         if (!remote) return await this.update({ state: 'unavailable', step: null, error: 'This repository has no upstream or origin remote to update from.' });
         await this.git(['fetch', '--quiet', remote, BRANCH]);
         const upstream = `${remote}/${BRANCH}`;
-        const [behind, ahead] = (await this.git(['rev-list', '--left-right', '--count', `${upstream}...${BRANCH}`])).split(/\s+/).map(Number);
+        const [behind, ahead] = (await this.git(['rev-list', '--left-right', '--count', `${upstream}...${this.branch}`])).split(/\s+/).map(Number);
         // A built update stays ready while nothing newer arrived.
         const ready = previous === 'ready' && this.status.commit && await this.contains(this.status.commit, upstream);
         const head = await this.git(['rev-parse', upstream]);
@@ -154,17 +157,17 @@ export class Updates {
         const remote = await this.remote();
         if (!remote) throw new Error('This repository has no upstream or origin remote to update from.');
         await this.git(['fetch', '--quiet', remote, BRANCH]);
-        const upstream = `${remote}/${BRANCH}`, base = await this.git(['rev-parse', BRANCH]);
-        if (await this.contains(BRANCH, upstream)) return await this.update({ state: 'current', step: null, remote, behind: 0 });
+        const upstream = `${remote}/${BRANCH}`, base = await this.git(['rev-parse', this.branch]);
+        if (await this.contains(this.branch, upstream)) return await this.update({ state: 'current', step: null, remote, behind: 0 });
 
-        await step('Merging into a copy of main');
+        await step(`Merging into a copy of ${this.branch}`);
         const merged = await this.merge(upstream, base);
         if (!merged) return this.view();
 
         await step('Installing dependencies, running the tests and building the installer');
         const installer = await this.build(this.worktree, log);
 
-        await step('Moving main to the update');
+        await step(`Moving ${this.branch} to the update`);
         const note = await this.advance(merged, base);
         await this.update({ state: 'ready', step: null, remote, commit: merged, installer, note, behind: 0 });
       } catch (error) { await appendFile(log, `\n${error.stack || error.message}\n`).catch(() => {}); await this.update({ state: 'failed', step: null, error: error.message.split('\n')[0] }); }
@@ -176,7 +179,7 @@ export class Updates {
   async merge(upstream, base) {
     const dir = this.worktree;
     const exists = await stat(path.join(dir, '.git')).then(() => true, () => false);
-    if (!exists) await this.git(['worktree', 'add', '--detach', dir, BRANCH]);
+    if (!exists) await this.git(['worktree', 'add', '--detach', dir, this.branch]);
     else {
       await this.git(['merge', '--abort'], dir).catch(() => {});
       // A merge an agent finished here (see resolveInChat) is kept as it is.
@@ -189,7 +192,7 @@ export class Updates {
       await this.git(['checkout', '--quiet', '--detach', base], dir);
     }
     try {
-      await this.git(['merge', '--no-ff', '--no-edit', '-m', `Merge ${upstream} into ${BRANCH} (Mr. Mak update)`, upstream], dir);
+      await this.git(['merge', '--no-ff', '--no-edit', '-m', `Merge ${upstream} into ${this.branch} (Mr. Mak update)`, upstream], dir);
       return await this.git(['rev-parse', 'HEAD'], dir);
     } catch (error) {
       const conflicts = (await this.git(['diff', '--name-only', '--diff-filter=U'], dir).catch(() => '')).split('\n').filter(Boolean);
@@ -200,14 +203,14 @@ export class Updates {
     }
   }
 
-  // Fast-forwards main to the merge. A main checked out with uncommitted changes, or
+  // Fast-forwards the update branch to the merge. One checked out with uncommitted changes, or
   // one that moved during the update, is left alone and the note says so.
   async advance(merged, base) {
-    if (await this.git(['rev-parse', BRANCH]) !== base) return `main changed during the update, so it was left as it is. Run the update again.`;
+    if (await this.git(['rev-parse', this.branch]) !== base) return `${this.branch} changed during the update, so it was left as it is. Run the update again.`;
     const worktrees = (await this.git(['worktree', 'list', '--porcelain'])).split('\n\n');
-    const open = worktrees.find(block => block.split('\n').includes(`branch refs/heads/${BRANCH}`))?.match(/^worktree (.+)$/m)?.[1];
-    if (!open) { await this.git(['update-ref', `refs/heads/${BRANCH}`, merged, base]); return null; }
-    if (await this.git(['status', '--porcelain'], open)) return `main is open in ${open} with uncommitted changes, so it was not moved. Commit them, then run git merge --ff-only ${merged.slice(0, 12)} there.`;
+    const open = worktrees.find(block => block.split('\n').includes(`branch refs/heads/${this.branch}`))?.match(/^worktree (.+)$/m)?.[1];
+    if (!open) { await this.git(['update-ref', `refs/heads/${this.branch}`, merged, base]); return null; }
+    if (await this.git(['status', '--porcelain'], open)) return `${this.branch} is open in ${open} with uncommitted changes, so it was not moved. Commit them, then run git merge --ff-only ${merged.slice(0, 12)} there.`;
     await this.git(['merge', '--ff-only', '--quiet', merged], open);
     return null;
   }
@@ -217,7 +220,7 @@ export class Updates {
     if (this.status.state !== 'conflict' || !this.sessions) throw new Error('There is no update conflict to resolve.');
     const settings = this.settings(), agent = ['claude', 'codex'].includes(settings.defaultAgent) ? settings.defaultAgent : 'claude';
     const files = this.status.conflicts.slice(0, 30).join(', ');
-    const prompt = `Resolve the Mr. Mak update conflict. In the update worktree ${this.worktree} (detached at the local ${BRANCH}), run git merge ${this.status.remote}/${BRANCH} and resolve the conflicts in ${files}${this.status.conflicts.length > 30 ? ' and the others git lists' : ''}, keeping both the local changes and the upstream ones. Then run npm ci and npm test there and commit the merge. Work only in that folder: do not change the checkout at ${this.repo} or move any branch. When the merge is committed, tell me to choose Update now in Settings, which builds it.`;
+    const prompt = `Resolve the Mr. Mak update conflict. In the update worktree ${this.worktree} (detached at the local ${this.branch}), run git merge ${this.status.remote}/${BRANCH} and resolve the conflicts in ${files}${this.status.conflicts.length > 30 ? ' and the others git lists' : ''}, keeping both the local changes and the upstream ones. Then run npm ci and npm test there and commit the merge. Work only in that folder: do not change the checkout at ${this.repo} or move any branch. When the merge is committed, tell me to choose Update now in Settings, which builds it.`;
     return this.sessions.create({ agent, cwd: this.repo, name: 'Resolve Mr. Mak update conflict', initialPrompt: prompt, bypass: settings.defaultBypass === true });
   }
 

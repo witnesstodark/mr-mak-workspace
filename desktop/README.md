@@ -221,6 +221,11 @@ sharing `Install-MakBuild` with `Setup.ps1 -Mode Update`. The log is
 `.mrmak/update.log`; its last line tells the restarted app whether the install
 finished. Elsewhere Settings shows the built installer to run by hand.
 
+The local branch updates merge into, build from and fast-forward is
+`settings.updateBranch` (default `main`; `POST /api/settings` accepts only an
+existing local branch), so a fork whose app lives on another branch updates that
+branch and leaves `main` alone. The official side is always `<remote>/main`.
+
 ## Checks
 
 ```powershell

@@ -7,7 +7,7 @@ export interface UpdateStatus {
   state: 'idle' | 'checking' | 'current' | 'available' | 'preparing' | 'ready' | 'conflict' | 'failed' | 'unavailable' | 'installing'
   enabled: boolean; behind: number; ahead: number; checkedAt: string | null; error: string | null; conflicts: string[]
   commit: string | null; installer: string | null; note: string | null; remote: string | null; step: string | null
-  head: string | null
+  head: string | null; branch: string
   worktree: string; log: string; canInstall: boolean
 }
 
