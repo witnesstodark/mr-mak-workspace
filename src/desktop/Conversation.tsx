@@ -39,6 +39,13 @@ function saveDraft(id: string, draft: Draft) {
 }
 // A message that never reached the CLI goes back in front of the draft.
 const restored = (current: Draft, back: Draft): Draft => ({ text: current.text ? `${back.text}\n\n${current.text}` : back.text, paths: [...back.paths, ...current.paths.filter(item => !back.paths.includes(item))] })
+// Also when its view closed while the server held it: the message goes in front of the
+// chat's saved draft, and the chat's open view takes it into its composer.
+const restoredEvent = 'mrmak-draft-restored'
+function restoreDraft(id: string, back: Draft) {
+  saveDraft(id, restored(savedDraft(id), back))
+  window.dispatchEvent(new CustomEvent(restoredEvent, { detail: id }))
+}
 
 function MessageLink({ href, sessionId, children }: { href?: string; sessionId: string; children: React.ReactNode }) {
   const target = linkTarget(href)
@@ -132,12 +139,19 @@ export default function Conversation({ session, connected, agentLabel, openTermi
     if (sawPrompt.current || now - queuedAt > 6000) void sendRef.current(true)
   }, [queuedAt, menuOpen, now])
   // Leaving the view (Terminal, another chat) drops this state: a queued message that never
-  // reached the CLI goes back to the chat's saved draft instead.
-  const heldRef = useRef(held)
+  // reached the CLI goes back to the chat's saved draft instead. A send still on its way
+  // when the view closes is finished by `send`.
+  const heldRef = useRef(held), open = useRef(true)
   useEffect(() => { heldRef.current = held })
-  useEffect(() => () => {
-    const back = heldRef.current
-    if (back?.stage === 'queued') saveDraft(session.id, restored(savedDraft(session.id), back))
+  useEffect(() => {
+    open.current = true
+    const take = (event: Event) => { if ((event as CustomEvent<string>).detail === session.id) setDraft(savedDraft(session.id)) }
+    window.addEventListener(restoredEvent, take)
+    return () => {
+      open.current = false; window.removeEventListener(restoredEvent, take)
+      const back = heldRef.current
+      if (back?.stage === 'queued') restoreDraft(session.id, back)
+    }
   }, [session.id])
   // A message rewound from the terminal no longer has an open editor.
   const openEdit = editing && (rewinding || messages.some(message => message.id === editing.id)) ? editing : null
@@ -221,6 +235,9 @@ export default function Conversation({ session, connected, agentLabel, openTermi
       if (shown) setPending({ text, paths, stage: result.status === 'unsent' ? 'unsent' : 'sent', after: latestUserId, at: clock() })
       void reload.current()
     } catch (error) {
+      // The chat was switched while the server held the message: whatever held it, the
+      // message goes back to the chat's draft (an unshown command never left it).
+      if (!open.current) { if (shown) restoreDraft(session.id, { text, paths }); return }
       // A menu is open in the terminal: the message waits and goes once it closes.
       if ((error as { data?: { prompt?: boolean } }).data?.prompt) { sawPrompt.current = false; setPending({ text, paths, stage: 'queued', at: clock() }); if (!resend) setDraft({ text: '', paths: [] }); follow.current = true; return }
       setPending(null)

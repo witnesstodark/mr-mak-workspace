@@ -133,6 +133,29 @@ try {
   await expect.poll(() => writes.slice(queued).some(item => item.data.includes('After the menu'))).toBe(true);
   await expect(page.locator('.conversation-message.pending')).toContainText('Waiting for Codex');
 
+  // A send the server holds after the chat was switched (here an open menu answered while
+  // the view was closed) returns the message to the chat's draft.
+  const sendRoute = `**/api/sessions/${ids[0]}/send`;
+  let answerSend;
+  await page.route(sendRoute, route => { answerSend = () => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'The agent is asking a question in the terminal. Answer it first; your message waits.', prompt: true }) }); });
+  await input.fill('Held while I switch'); await input.press('Enter');
+  await expect(page.locator('.conversation-message.pending')).toContainText('Held while I switch');
+  await expect.poll(() => !!answerSend).toBe(true);
+  await page.locator(`[data-chat-tab="${ids[1]}"] [role=tab]`).click();
+  await expect(input).toHaveValue('');
+  await answerSend();
+  await page.locator(`[data-chat-tab="${ids[0]}"] [role=tab]`).click();
+  await expect(input).toHaveValue('Held while I switch');
+  // The same answer arriving while the chat is open again lands in the open composer.
+  answerSend = null; await input.press('Enter');
+  await expect.poll(() => !!answerSend).toBe(true);
+  await page.locator(`[data-chat-tab="${ids[1]}"] [role=tab]`).click();
+  await page.locator(`[data-chat-tab="${ids[0]}"] [role=tab]`).click();
+  await expect(input).toHaveValue('');
+  await answerSend();
+  await expect(input).toHaveValue('Held while I switch');
+  await page.unroute(sendRoute); await input.fill('');
+
   // Boxes change only in the page until the button sends the final choice.
   multiple = { focus: 0, checked: [false, true, false, false] }; showPrompt = true;
   await expect(page.getByRole('checkbox', { name: /Banana/ })).toHaveAttribute('aria-checked', 'true');
@@ -214,7 +237,7 @@ try {
   }
   assert.deepEqual(errors, []);
   await page.screenshot({ path: path.join(repo, 'conversation.png') });
-  console.log(JSON.stringify({ ok: true, fixture: repo, checks: ['stable Markdown while typing and polling', 'changed Markdown refreshes without losing the draft', 'Markdown and links', 'independent drafts', 'Terminal toggle', 'soft line breaks and sending', 'stale prompt rejected without input', 'permission navigation and confirmation', 'message queued behind an open menu', 'multiple choice boxes and submit','command autocomplete and terminal handoff', '500/900px layout'] }));
+  console.log(JSON.stringify({ ok: true, fixture: repo, checks: ['stable Markdown while typing and polling', 'changed Markdown refreshes without losing the draft', 'Markdown and links', 'independent drafts', 'Terminal toggle', 'soft line breaks and sending', 'stale prompt rejected without input', 'permission navigation and confirmation', 'message queued behind an open menu', 'held reply after switching chats', 'multiple choice boxes and submit','command autocomplete and terminal handoff', '500/900px layout'] }));
 } catch (error) {
   const page = browser?.contexts()[0]?.pages()[0];
   if (page) {
