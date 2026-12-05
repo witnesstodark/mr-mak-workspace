@@ -54,6 +54,19 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
   const mcp = new McpInventory(repo, mcpOptions);
   const sessions = await new Sessions(repo, stateDir).init();
   const transcripts = new ConversationTranscripts();
+  // A Claude chat waiting for its subagents or background scripts keeps its tab working.
+  let watchingBackground = false;
+  const backgroundTimer = setInterval(async () => {
+    if (watchingBackground) return;
+    watchingBackground = true;
+    try {
+      for (const session of sessions.backgroundCandidates()) {
+        const read = await transcripts.read(session).catch(() => null);
+        if (read?.supported) sessions.background(session.id, (read.agents?.length || 0) + (read.commands?.length || 0));
+      }
+    } finally { watchingBackground = false; }
+  }, 5000);
+  backgroundTimer.unref();
   const fileInsights = new FileInsights();
   const conversationMedia = new ConversationMedia();
   const readAloud = mobileOptions?.readAloud || new LocalReadAloud(repo);
@@ -513,7 +526,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
       nativeMessage: event => nativeSettings.receive(event),
       async close() {
         if (closing) return; closing = true; mcp.close(); nativeSettings.close(); await files.writes.catch(() => {});
-      watcher?.close(); clearTimeout(restoreTimer); coordinator.close(); clearTimeout(settingsTimer); await saveSettings(); await transcriptSave; await quick.saves; await workspace.writes;
+      watcher?.close(); clearTimeout(restoreTimer); clearInterval(backgroundTimer); coordinator.close(); clearTimeout(settingsTimer); await saveSettings(); await transcriptSave; await quick.saves; await workspace.writes;
       dictation.close(); await mobile.close();
       for (const ws of wss.clients) ws.terminate();
       wss.close(); await sessions.close();

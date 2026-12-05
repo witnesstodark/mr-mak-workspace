@@ -206,7 +206,7 @@ export class Sessions extends EventEmitter {
     // a visible renderer. The UI suppresses its duplicate protocol replies.
     session.deviceReplies = session.terminal.onData(data => { if (session.process) session.process.write(data); });
     session.status = 'running';
-    session.activity = 'idle';
+    session.activity = 'idle'; session.background = 0; session.heldCompletion = null;
     session.restoreError = null;
     session.exitCode = null;
     session.startedAt = Date.now();
@@ -233,7 +233,7 @@ export class Sessions extends EventEmitter {
       session.stopNativeWatch?.();
       session.stopNativeWatch = null;
       session.status = 'exited';
-      session.activity = 'idle';
+      session.activity = 'idle'; session.background = 0; session.heldCompletion = null;
       session.exitCode = exitCode;
       this.changed(session);
       this.emit('notice', { id: randomUUID(), sessionId: session.id, name: session.name, kind: 'exit', text: `${session.name} exited (${exitCode}).`, at: new Date().toISOString() });
@@ -326,22 +326,61 @@ export class Sessions extends EventEmitter {
       return;
     }
     if (event.kind === 'turn-started') {
+      // A new turn takes over any completion held for background work.
+      session.heldCompletion = null;
       if (session.activity === 'working') return;
       session.activity = 'working'; session.attention = false;
     } else if (event.kind === 'turn-interrupted') {
-      session.activity = 'idle';
+      session.activity = 'idle'; session.heldCompletion = null;
     } else if (event.kind === 'turn-completed') {
       if (event.id && session.lastCompletedId === event.id) return;
-      session.lastCompletedId = event.id;
-      session.activity = 'idle'; session.unread = true; session.attention = true;
-      session.completionVersion++;
-      if (event.preview) session.preview = event.preview;
+      session.lastCompletedId = event.id; session.completedAt = Date.now();
+      // Subagents or scripts still running: the chat stays working and reports done when they end.
+      if (session.background) { session.heldCompletion = event; session.activity = 'working'; this.changed(session); return; }
+      this.complete(session, event);
+      return;
     } else if (event.kind === 'attention') {
+      session.heldCompletion = null;
       session.activity = 'waiting'; session.attention = true;
     } else return;
     session.hasConversation = true; session.updatedAt = new Date().toISOString();
     this.changed(session);
     if (event.text) this.emit('notice', { id: randomUUID(), sessionId: session.id, name: session.name, kind: event.kind, text: `${session.name}: ${event.text}`, at: new Date().toISOString() });
+  }
+
+  complete(session, event) {
+    session.activity = 'idle'; session.unread = true; session.attention = true;
+    session.completionVersion++;
+    if (event.preview) session.preview = event.preview;
+    session.hasConversation = true; session.updatedAt = new Date().toISOString();
+    this.changed(session);
+    if (event.text) this.emit('notice', { id: randomUUID(), sessionId: session.id, name: session.name, kind: event.kind, text: `${session.name}: ${event.text}`, at: new Date().toISOString() });
+  }
+
+  // How many subagents and background commands the chat's agent still waits for,
+  // as its transcript shows them. The tab shows working until they end; a turn that
+  // ended meanwhile is reported done only then.
+  background(id, count) {
+    const session = this.items.get(id);
+    if (!session?.process || session.background === count) return;
+    session.background = count;
+    if (count && session.activity === 'idle') {
+      // The turn ended before the work was seen: done is reported again when it ends.
+      session.heldCompletion = { kind: 'turn-completed' }; session.activity = 'working';
+      session.unread = false; session.attention = false;
+      this.changed(session);
+    } else if (!count && session.heldCompletion && session.activity === 'working') {
+      const event = session.heldCompletion;
+      session.heldCompletion = null;
+      this.complete(session, event);
+    }
+  }
+
+  // Chats whose background work is worth reading: working, holding a completion,
+  // or a turn that ended moments ago (its last command may not be seen yet).
+  backgroundCandidates() {
+    const recent = Date.now() - 30_000;
+    return [...this.items.values()].filter(item => item.process && item.agent === 'claude' && (item.activity === 'working' || item.heldCompletion || item.background || (item.completedAt || 0) > recent));
   }
 
   async discoverNative(session) {

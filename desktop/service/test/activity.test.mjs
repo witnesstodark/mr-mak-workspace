@@ -246,3 +246,38 @@ test('terminal replies and mouse reports do not count as typing, keys do', () =>
   for (const report of ['\x1b[<35;40;12M', '\x1b[<0;10;5M\x1b[<0;10;5m', '\x1b[I', '\x1b[O', '\x1b[12;40R', '\x1b[?2026;2$y', '\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\','\x1b[M #!']) assert.equal(terminalReport(report), true, JSON.stringify(report));
   for (const key of ['a', 'hello', '\r', '\x1b[A', '\x7f', '\x1b[<35;40;12Mx']) assert.equal(terminalReport(key), false, JSON.stringify(key));
 });
+
+test('a chat waiting for subagents or scripts stays working and reports done when they end', async () => {
+  const { sessions, item } = await fixture();
+  item.agent = 'claude'; item.process = { write() {} };
+  const notices = [];
+  sessions.on('notice', notice => notices.push(notice.kind));
+  sessions.nativeEvent(item, { kind: 'turn-started' });
+  sessions.background(item.id, 2);
+  sessions.nativeEvent(item, answer('msg-1'));
+  assert.equal(item.activity, 'working', 'the turn ended, but its background work did not');
+  assert.equal(item.unread, false); assert.equal(item.completionVersion, 0); assert.deepEqual(notices, []);
+  assert.deepEqual(sessions.backgroundCandidates().map(chat => chat.id), [item.id]);
+  sessions.background(item.id, 1);
+  assert.equal(item.activity, 'working');
+  sessions.background(item.id, 0);
+  assert.equal(item.activity, 'idle'); assert.equal(item.unread, true); assert.equal(item.completionVersion, 1);
+  assert.equal(item.preview, 'Ready to review.'); assert.deepEqual(notices, ['turn-completed']);
+});
+
+test('background work first seen after its turn ended turns the tab back to working', async () => {
+  const { sessions, item } = await fixture();
+  item.agent = 'claude'; item.process = { write() {} };
+  sessions.nativeEvent(item, { kind: 'turn-started' });
+  sessions.nativeEvent(item, answer('msg-1'));
+  assert.equal(item.activity, 'idle');
+  // The last command is only seen on the next read, moments after the turn.
+  assert.deepEqual(sessions.backgroundCandidates().map(chat => chat.id), [item.id]);
+  sessions.background(item.id, 1);
+  assert.equal(item.activity, 'working'); assert.equal(item.unread, false);
+  sessions.background(item.id, 0);
+  assert.equal(item.activity, 'idle'); assert.equal(item.unread, true); assert.equal(item.completionVersion, 2);
+  // A chat with nothing running is not read again once its turn is old.
+  item.completedAt = Date.now() - 60_000;
+  assert.deepEqual(sessions.backgroundCandidates(), []);
+});
