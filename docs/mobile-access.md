@@ -66,7 +66,8 @@ Reading a completed turn marks it seen across devices.
 Open Phone settings and choose **Turn on notifications** to be told when a chat
 needs you: an agent finished its turn ("Finished its turn"), an error or a
 waiting agent needs your attention (an OpenCode permission request or question,
-or an error that stops a Claude Code or OpenCode turn). The
+or an error that stops a Claude Code or OpenCode turn), or a question or
+permission prompt stops a turn in the terminal ("Waiting for your answer"). The
 computer shows the same alert as a Windows notification while no Mr. Mak window
 is in front; clicking it opens the chat. Marking a chat unread by hand sends
 none. **Send a test notification** in Phone settings shows the push service's

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Notifications: a chat that finishes a turn, reports an error or waits for you shows a Windows notification while no Mr. Mak window is in front (clicking it opens the chat), and sends the same alert to phones with notifications on. Phone push now comes from that one place and keeps the per-chat mute, the no-send while a phone shows the chat and the idle or expired phone rules. On the phone, Settings → Notifications has a Send a test notification button that shows the push service's error, and every failed push is logged.
+- Notifications: a chat that finishes a turn, reports an error, waits for you, or stops mid-turn on a question or permission prompt in the terminal shows a Windows notification while no Mr. Mak window is in front (clicking it opens the chat), and sends the same alert to phones with notifications on. Phone push now comes from that one place and keeps the per-chat mute, the no-send while a phone shows the chat and the idle or expired phone rules. On the phone, Settings → Notifications has a Send a test notification button that shows the push service's error, and every failed push is logged.
 
 ## 0.6.6 - 2026-11-20
 

@@ -17,7 +17,7 @@ function pushEndpoint(value) {
 const base64url = (value, max) => typeof value === 'string' && value.length > 0 && value.length <= max && /^[A-Za-z0-9_-]+={0,2}$/.test(value);
 
 // Web Push to paired phones; owner-alerts.mjs decides when (a finished turn, a
-// chat waiting or failing). The
+// chat waiting or failing, a question or permission prompt during a turn). The
 // notification carries the chat's name, the reason and the chat id only; its
 // messages never leave this computer. One subscription per paired device; the
 // VAPID key pair lives in mobile-access.json beside the device hashes and only its

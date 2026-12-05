@@ -52,3 +52,33 @@ test('a failed phone push is logged and the desktop alert still goes out', async
   assert.equal(native[0].body, 'Finished its turn');
   assert.match(logged.join('\n'), /Phone notification failed: offline/);
 });
+
+test('a prompt that appears during a turn is announced once, after the screen settles', async () => {
+  const native = [], phone = [];
+  const chat = { id: 'a', name: 'Map', agent: 'claude', process: {}, activity: 'working' };
+  let prompt = { id: 't1', question: 'Allow this command?' }, reads = 0;
+  const alerts = new OwnerAlerts({
+    sessions: { get: () => chat }, handoff: () => null,
+    native: event => native.push(event), phones: () => ({ notify: async (session, body) => { phone.push(body); } }),
+    prompt: async () => { reads++; return prompt; }, quiet: 5,
+  });
+  const settle = () => new Promise(resolve => setTimeout(resolve, 30));
+  alerts.output('a'); alerts.output('a'); alerts.output('a');
+  await settle();
+  assert.equal(reads, 1, 'a burst of output is read once');
+  alerts.output('a'); await settle();
+  assert.deepEqual(phone, ['Waiting for your answer']);
+  assert.equal(native[0].body, 'Waiting for your answer · Allow this command?');
+  prompt = null; alerts.output('a'); await settle();
+  prompt = { id: 't2', question: 'Which map size?' }; alerts.output('a'); await settle();
+  assert.equal(phone.length, 2, 'the next prompt is announced too');
+  // Output that never stops (a countdown) still gets read.
+  prompt = { id: 't4', question: 'Allow? (auto-deny in 9s)' };
+  const ticking = setInterval(() => alerts.output('a'), 2);
+  await new Promise(resolve => setTimeout(resolve, 60));
+  clearInterval(ticking); await settle();
+  assert.equal(phone.length, 3);
+  chat.activity = 'idle'; prompt = { id: 't3', question: 'Pick a model' }; alerts.output('a'); await settle();
+  assert.equal(phone.length, 3, 'a picker opened outside a turn is not announced');
+  alerts.close();
+});
