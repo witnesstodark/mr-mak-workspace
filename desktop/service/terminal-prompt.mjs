@@ -88,6 +88,21 @@ export function composerText(screen) {
   return null;
 }
 
+// Whether Codex's composer still holds `message`. Its composer is the last "› " line,
+// above the model and shortcut footer; empty, it shows a dim example such as "Ask Codex
+// to do anything", so only the message itself (or Codex's paste placeholder) counts.
+export function codexHolds(screen, message) {
+  const lines = String(screen || '').split('\n').map(clean);
+  const words = value => value.replace(/\s+/g, ' ').trim();
+  const first = words(String(message || '').split('\n').find(line => line.trim()) || '').slice(0, 40);
+  for (let index = lines.length - 1; index >= Math.max(0, lines.length - 12); index--) {
+    if (!/^›(?:\s|$)/.test(lines[index])) continue;
+    const text = words(lines[index].slice(1));
+    return /^\[Pasted Content/.test(text) || (!!first && !!text && (text.startsWith(first) || first.startsWith(text)));
+  }
+  return false;
+}
+
 export function terminalPrompt(screen) {
   const raw = String(screen || '').split('\n');
   const lines = raw.map(clean);

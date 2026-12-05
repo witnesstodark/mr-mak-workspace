@@ -15,7 +15,7 @@ import { projectKey } from './recent-projects.mjs';
 import { rememberedChoice } from './chat-models.mjs';
 import { statusSettings } from './claude-status.mjs';
 import { ptyOptions } from './platform.mjs';
-import { composerText, terminalPrompt } from './terminal-prompt.mjs';
+import { codexHolds, composerText, terminalPrompt } from './terminal-prompt.mjs';
 import { opencodeVersion, opencodeEnvironment, readOpencodeState, watchOpencode } from './opencode.mjs';
 import { antigravityTranscript, prepareAntigravityLog, readAntigravityConversation, validAntigravityId, watchAntigravity, watchAntigravityContext } from './antigravity.mjs';
 import { unknownContext } from './native-context.mjs';
@@ -442,7 +442,7 @@ export class Sessions extends EventEmitter {
       const clean = data.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').replaceAll('\r', '');
       const target = session.process;
       target.write(`\x1b[200~${clean}\x1b[201~`);
-      if (submit) session.submitting = this.submit(session, target, session.lastInputAt).catch(() => 'unsent');
+      if (submit) session.submitting = this.submit(session, target, session.lastInputAt, clean).catch(() => 'unsent');
     } else session.process.write(data);
     // Terminal replies, focus changes and mouse reports are not manual typing.
     if (!coordinator && !terminalReport(data)) { session.attention = false; session.lastInputAt = new Date().toISOString(); }
@@ -477,20 +477,23 @@ export class Sessions extends EventEmitter {
   // Enter after a paste. The native CLI finishes handling a paste asynchronously, so a
   // quick Enter can be swallowed by a paste guard (especially after resume), and right
   // after a slash command, such as an effort switch, Claude Code can swallow it too.
-  // While Claude Code's composer still holds the text, Enter is pressed again; a long
-  // paste can still be settling, so that is checked a few times.
-  async submit(session, target, typedAt) {
+  // Codex on Windows sees a paste as a burst of keys and turns an Enter that arrives
+  // while the burst is still settling into a new line. While the composer still holds
+  // the text, Enter is pressed again; a long paste can still be settling, so that is
+  // checked a few times.
+  async submit(session, target, typedAt, message = '') {
     await sleep(500);
     if (session.process !== target) return 'unsent';
     target.write('\r');
-    if (session.agent !== 'claude') return 'delivered';
+    const holds = { claude: screen => !!composerText(screen), codex: screen => codexHolds(screen, message) }[session.agent];
+    if (!holds) return 'delivered';
     for (let tries = 3; ; tries--) {
       await sleep(1500);
       if (session.process !== target) return 'unsent';
       // Text the person typed in the terminal since then is theirs to send.
       if (session.lastInputAt !== typedAt) return 'delivered';
       const { screen } = await this.read(session.id, 150);
-      if (terminalPrompt(screen) || !composerText(screen)) return 'delivered';
+      if (terminalPrompt(screen) || !holds(screen)) return 'delivered';
       if (!tries) return 'unsent';
       target.write('\r');
     }
