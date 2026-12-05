@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Update a source install from Settings → Updates. The automatic check, which can be turned off, only fetches the official repository and counts its new commits; a new upstream head shows a banner in both windows until it is dismissed, and a newer head brings it back. **Update now** merges, tests and builds in `.mrmak/update-worktree` without touching your checkout; a conflict changes nothing and offers an agent chat to resolve it. On Windows, **Restart and install** quits Mr. Mak, installs the build and starts it again.
+
 ## 0.6.6 - 2026-11-20
 
 - Simplify New chat: the name field comes first, one agent dropdown replaces the six tiles, the permission choice stays visible, and project, folder, group, effort and resume are under **More options**, whose folded row shows the current folder, group and effort.

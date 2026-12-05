@@ -201,7 +201,11 @@ to 1 MB, and a size map stops at 40,000 files or 4 s and says it is partial.
 Settings → Updates turns the automatic check on or off (`settings.updateCheck`,
 on by default); it fetches `upstream/main` (or `origin/main` without an
 `upstream` remote) a few minutes after start and every six hours, and only
-counts the new commits. **Update now** merges them into a copy of the local
+counts the new commits. A check that finds a new upstream head (`update.json`
+keeps the last one announced) calls the service's `alert` hook once and shows a
+banner in both windows for that head until the owner dismisses it; **Open
+Settings** shows Workspace with Settings → Updates (`POST /api/updates/show`).
+**Update now** merges them into a copy of the local
 `main` in `.mrmak/update-worktree`, then runs `npm ci`, `npm test` and
 `npm run desktop:build` there. The checkout the owner works in, its branch and
 uncommitted files are never touched. A conflict aborts the merge, lists the files

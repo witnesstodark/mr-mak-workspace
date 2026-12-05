@@ -131,6 +131,8 @@ function connect() {
       if (surface === 'workspace' && event.window === 'workspace') {
         if (event.route !== undefined) { setPreview(null); location.hash = event.route || '' }
         if (event.preview) setPreview(event.preview)
+        // FilesRail opens the named panel (the update banner asks for Settings).
+        if (event.panel) window.dispatchEvent(new CustomEvent('mrmak-show-panel', { detail: event.panel }))
       }
     }
     if (event.type === 'workspace-changed') window.dispatchEvent(new Event('mrmak-workspace-changed'))

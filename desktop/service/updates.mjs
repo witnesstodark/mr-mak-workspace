@@ -18,7 +18,7 @@ import { readJson, saveJson } from './util.mjs';
 const run = promisify(execFile);
 const CHECK_EVERY = 6 * 60 * 60 * 1000, FIRST_CHECK = 2 * 60 * 1000;
 const BRANCH = 'main', INSTALLED = 'MRMAK-UPDATE-INSTALLED';
-const KEPT = ['state', 'behind', 'ahead', 'checkedAt', 'error', 'conflicts', 'commit', 'installer', 'note', 'remote'];
+const KEPT = ['state', 'behind', 'ahead', 'checkedAt', 'error', 'conflicts', 'commit', 'installer', 'note', 'remote', 'head', 'alerted'];
 
 // npm and the build write to the log; their output is not parsed.
 function logged(command, args, cwd, log) {
@@ -52,12 +52,14 @@ export async function buildInstaller(dir, log) {
 }
 
 export class Updates {
-  constructor({ repo, stateDir, settings, changed = () => {}, build = buildInstaller, sessions = null }) {
-    Object.assign(this, { repo, settings, changed, build, sessions });
+  // alert(view) runs once per new upstream head, for a notice outside the app's windows;
+  // inside them the update banner shows the same head until it is dismissed.
+  constructor({ repo, stateDir, settings, changed = () => {}, alert = () => {}, build = buildInstaller, sessions = null }) {
+    Object.assign(this, { repo, settings, changed, alert, build, sessions });
     this.file = path.join(stateDir, 'update.json');
     this.log = path.join(stateDir, 'update.log');
     this.worktree = path.join(stateDir, 'update-worktree');
-    this.status = { state: 'idle', behind: 0, ahead: 0, checkedAt: null, error: null, conflicts: [], commit: null, installer: null, note: null, remote: null, step: null };
+    this.status = { state: 'idle', behind: 0, ahead: 0, checkedAt: null, error: null, conflicts: [], commit: null, installer: null, note: null, remote: null, head: null, alerted: null, step: null };
     this.busy = null;
   }
 
@@ -124,7 +126,13 @@ export class Updates {
         const [behind, ahead] = (await this.git(['rev-list', '--left-right', '--count', `${upstream}...${BRANCH}`])).split(/\s+/).map(Number);
         // A built update stays ready while nothing newer arrived.
         const ready = previous === 'ready' && this.status.commit && await this.contains(this.status.commit, upstream);
-        await this.update({ state: ready ? 'ready' : behind ? 'available' : 'current', remote, behind, ahead, checkedAt: new Date().toISOString(), step: null });
+        const head = await this.git(['rev-parse', upstream]);
+        const view = await this.update({ state: ready ? 'ready' : behind ? 'available' : 'current', remote, behind, ahead, head, checkedAt: new Date().toISOString(), step: null });
+        // One alert per new upstream head, remembered across restarts; later checks of the same head stay quiet.
+        if (view.state === 'available' && head !== this.status.alerted) {
+          await this.update({ alerted: head });
+          try { this.alert(view); } catch (error) { console.error(`Update alert failed: ${error.message}`); }
+        }
       } catch (error) { await this.update({ state: 'failed', step: null, error: `The check failed: ${error.message.split('\n')[0]}` }); }
       return this.view();
     });

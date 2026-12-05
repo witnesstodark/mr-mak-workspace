@@ -206,6 +206,13 @@ export default function FilesRail() {
     if (next === 'files' && panel !== 'files') { setMode('main'); navigate(repo) }
     setPanel(next); setOpen(true)
   }
+  // The update banner asks for a panel by name.
+  useEffect(() => {
+    const panels = ['files', 'skills', 'mcp', 'settings'] as const
+    const shown = (event: Event) => { const name = (event as CustomEvent<string>).detail; const next = panels.find(item => item === name); if (next) { setPanel(next); setOpen(true); if (next === 'settings') window.setTimeout(() => document.querySelector('section[aria-label="Updates"]')?.scrollIntoView({ block: 'start' }), 100) } }
+    window.addEventListener('mrmak-show-panel', shown)
+    return () => window.removeEventListener('mrmak-show-panel', shown)
+  }, [])
   const toggle = (path: string) => {
     setSelected(path); setDestination(path)
     setExpanded(current => { const next = new Set(current), key = pathKey(path); if (next.has(key)) next.delete(key); else next.add(key); return next })

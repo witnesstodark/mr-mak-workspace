@@ -29,12 +29,12 @@ async function fixture({ conflict = false } = {}) {
   if (!conflict) { await writeFile(path.join(local, 'notes.txt'), 'more\n'); await git(local, 'add', '.'); await git(local, 'commit', '-qm', 'Local notes'); }
   await writeFile(path.join(official, 'app.txt'), conflict ? 'line one\nupstream two\n' : 'line one\nline two\nline three\n');
   await git(official, 'commit', '-qam', 'Upstream change');
-  const builds = [];
+  const builds = [], alerts = [];
   const build = async dir => { builds.push(await text(path.join(dir, 'app.txt'))); const file = path.join(root, 'setup.exe'); await writeFile(file, 'installer'); return file; };
   const settings = { updateCheck: false, defaultAgent: 'claude' }, created = [];
   const sessions = { create: async options => { created.push(options); return { id: 'chat', ...options }; } };
-  const updates = await new Updates({ repo: local, stateDir: path.join(local, '.mrmak'), settings: () => settings, build, sessions }).init();
-  return { root, local, official, updates, builds, created };
+  const updates = await new Updates({ repo: local, stateDir: path.join(local, '.mrmak'), settings: () => settings, build, sessions, alert: view => alerts.push(view) }).init();
+  return { root, local, official, updates, builds, created, alerts };
 }
 
 test('a check fetches and counts the upstream commits without changing anything', async () => {
@@ -44,6 +44,25 @@ test('a check fetches and counts the upstream commits without changing anything'
   assert.equal(view.state, 'available'); assert.equal(view.remote, 'upstream');
   assert.equal(view.behind, 1); assert.equal(view.ahead, 2);
   assert.equal(await git(local, 'rev-parse', 'main'), before);
+});
+
+test('a new upstream head alerts once, also after a restart, and a newer head alerts again', async () => {
+  const { local, official, updates, alerts } = await fixture();
+  await updates.check();
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].behind, 1);
+  assert.equal(alerts[0].head, await git(official, 'rev-parse', 'main'));
+  await updates.check();
+  assert.equal(alerts.length, 1, 'the same head is not announced twice');
+  // A restarted service remembers the head it announced.
+  const again = [];
+  const restarted = await new Updates({ repo: local, stateDir: path.join(local, '.mrmak'), settings: () => ({ updateCheck: false }), alert: view => again.push(view) }).init();
+  await restarted.check();
+  assert.equal(again.length, 0);
+  await writeFile(path.join(official, 'later.txt'), 'later\n'); await git(official, 'add', '.'); await git(official, 'commit', '-qm', 'Later change');
+  await restarted.check();
+  assert.equal(again.length, 1);
+  assert.equal(again[0].behind, 2);
 });
 
 test('an update merges, builds and fast-forwards a clean main checkout', async () => {

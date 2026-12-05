@@ -329,6 +329,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
         // Merging, testing and building take minutes; progress arrives as 'update' events.
         if (method === 'POST' && url.pathname === '/api/updates/prepare') { if (updates.busy) throw Object.assign(new Error('An update step is already running.'), { status: 409 }); void updates.prepare().catch(() => {}); return json(response, 202, updates.view()); }
         if (method === 'POST' && url.pathname === '/api/updates/install') return json(response, 200, await updates.install());
+        if (method === 'POST' && url.pathname === '/api/updates/show') { show('workspace', { panel: 'settings' }); return json(response, 200, { shown: true }); }
         if (method === 'POST' && url.pathname === '/api/updates/resolve') { const session = await updates.resolveInChat(); focus(session.id); return json(response, 201, session); }
         if (method === 'POST' && url.pathname === '/api/settings') {
           if (inventory().some(item => item.id === data.defaultAgent)) settings.defaultAgent = data.defaultAgent;
