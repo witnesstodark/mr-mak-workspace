@@ -269,7 +269,7 @@ export class Sessions extends EventEmitter {
       if (state.contextUsage) this.nativeEvent(session, { kind: 'context-usage', usage: state.contextUsage });
       if (state.completion) this.nativeEvent(session, { kind: 'turn-completed', id: state.completion });
       if (state.activity === 'working') this.nativeEvent(session, { kind: 'turn-started' });
-      else if (state.activity === 'waiting') this.nativeEvent(session, { kind: 'attention' });
+      else if (state.activity === 'waiting') this.nativeEvent(session, { kind: 'attention', ...(session.activity === 'waiting' ? {} : { text: 'The agent is waiting for you.' }) });
       else if (state.activity === 'idle' && session.activity !== 'idle') this.nativeEvent(session, { kind: 'turn-interrupted' });
     });
     if (nativeWatch) this.watchNative(session, nativeWatch.file, nativeWatch.offset);

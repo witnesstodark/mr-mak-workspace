@@ -16,6 +16,8 @@ struct ServiceJob(Mutex<Option<OwnedHandle>>);
 mod window_identity;
 #[cfg(windows)]
 mod win_key;
+#[cfg(windows)]
+mod toast;
 #[cfg(target_os = "macos")]
 mod mac_key;
 
@@ -85,15 +87,20 @@ fn recall_open_windows(app: &tauri::AppHandle) {
     reveal(app, "chats");
 }
 
+// A message to the service over its private stdin pipe, one JSON object per line.
+#[cfg(any(windows, target_os = "macos"))]
+fn send_service(app: &tauri::AppHandle, event: &serde_json::Value) {
+    if let Some(child) = app.state::<Service>().0.lock().unwrap().as_mut() {
+        if let Some(stdin) = child.stdin.as_mut() { let _ = writeln!(stdin, "{event}"); }
+    }
+}
+
 #[cfg(any(windows, target_os = "macos"))]
 fn publish_shortcut(app: &tauri::AppHandle, request_id: Option<&str>, error: Option<String>) {
     let available = app.try_state::<RecallShortcut>().is_some();
     let enabled = app.try_state::<RecallShortcut>().is_some_and(|shortcut| shortcut.enabled());
     if let Some(item) = app.try_state::<CheckMenuItem<tauri::Wry>>() { let _ = item.set_checked(enabled); }
-    let event = serde_json::json!({ "type": "native-settings", "requestId": request_id, "available": available, "winKey": enabled && available, "label": RECALL_LABEL, "error": error });
-    if let Some(child) = app.state::<Service>().0.lock().unwrap().as_mut() {
-        if let Some(stdin) = child.stdin.as_mut() { let _ = writeln!(stdin, "{event}"); }
-    }
+    send_service(app, &serde_json::json!({ "type": "native-settings", "requestId": request_id, "available": available, "winKey": enabled && available, "label": RECALL_LABEL, "error": error }));
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -479,6 +486,14 @@ fn main() {
                                     let _ = window.eval(format!("window.dispatchEvent(new CustomEvent('mrmak-picked-files',{{detail:{detail}}}))"));
                                 });
                             }
+                        },
+                        #[cfg(windows)]
+                        "notify" => {
+                            let handle = app_handle.clone();
+                            let chat = event["chat"].as_str().unwrap_or("").to_owned();
+                            let title = event["title"].as_str().unwrap_or("Mr. Mak").to_owned();
+                            let body = event["body"].as_str().unwrap_or("").to_owned();
+                            let _ = app_handle.run_on_main_thread(move || toast::show(&handle, chat, &title, &body));
                         },
                         "reveal" => { if let Some(file) = event["path"].as_str() { let _ = external_links::reveal_path(file); } },
                         _ => {}
