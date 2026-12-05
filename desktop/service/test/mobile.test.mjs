@@ -20,6 +20,9 @@ async function fixture(t) {
   const writes = [];
   sessions.get = value => { assert.equal(value, id); return session; };
   sessions.list = () => [session]; sessions.input = (_id, value) => writes.push(value);
+  // Sessions.deliver: one paste, Enter 500 ms later, unsent if the terminal changed meanwhile.
+  sessions.checkPrompt = async () => {};
+  sessions.deliver = async (_id, value) => { const target = session.process; writes.push(`\x1b[200~${value.replaceAll('\r', '')}\x1b[201~`); await new Promise(resolve => setTimeout(resolve, 500)); if (session.process !== target) return { status: 'unsent' }; writes.push('\r'); return { status: 'delivered' }; };
   sessions.read = async () => ({ screen: session.screen || '' }); sessions.keys = (_id, value) => writes.push(value);
   sessions.snapshot = async () => ({ session, sequence: 1, data: 'hello' });
   sessions.seen = () => {};

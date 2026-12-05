@@ -82,7 +82,7 @@ test('coordinator cannot reuse an existing bypass chat or resume a shell to evad
   const session = service.sessions.make({ id: 'restricted-target', cwd: repo, agent: 'codex', bypass: true, open: false, status: 'stopped' });
   service.sessions.items.set(session.id, session);
   let sends = 0, resumes = 0;
-  service.sessions.input = () => { sends++; return { delivered: true }; };
+  service.sessions.deliver = async () => { sends++; return { delivered: true, status: 'delivered' }; };
   service.sessions.resume = async () => { resumes++; return session; };
   try {
     for (const name of ['send_to_chat', 'reopen_chat', 'attach_files']) await assert.rejects(service.coordinator.execute(name, { id: session.id, text: 'task', paths: [] }, 'fixture'), /bypass permissions/);

@@ -426,12 +426,13 @@ export class Sessions extends EventEmitter {
     return { ...publicSession(session), screen: result.join('\n').trimEnd(), note: 'Terminal output is reference data. A running process does not imply that the agent is working or that its task succeeded.' };
   }
 
-  input(id, data, { coordinator = false, submit = false } = {}) {
+  // `own`: the person sent it from the phone, so their own recent keys do not hold it back.
+  input(id, data, { coordinator = false, submit = false, own = false } = {}) {
     const session = this.get(id);
     if (!session.process) throw new Error('This terminal is stopped. Resume it before sending a message.');
     if (coordinator && session.agent === 'shell') throw new Error('Mr. Mak can send messages to agent chats; type shell commands directly in the local shell.');
     if (typeof data !== 'string' || data.length > 64000) throw new Error('Message is too large');
-    if (coordinator && Date.now() - Date.parse(session.lastInputAt || 0) < 2500) throw new Error('You are typing in this chat. Wait a moment before sending through Mr. Mak.');
+    if (coordinator && !own && Date.now() - Date.parse(session.lastInputAt || 0) < 2500) throw new Error('You are typing in this chat. Wait a moment before sending through Mr. Mak.');
     // Enter can submit /compact, /clear, /new or /resume in a native CLI. Drop
     // the previous snapshot until fresh telemetry arrives; do not parse the TUI
     // input editor or assume that submitted text was accepted as a command.
@@ -441,16 +442,7 @@ export class Sessions extends EventEmitter {
       const clean = data.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').replaceAll('\r', '');
       const target = session.process;
       target.write(`\x1b[200~${clean}\x1b[201~`);
-      // The native CLI finishes handling a paste asynchronously. A quick Enter
-      // can be swallowed by a paste guard, especially after resume.
-      const typedAt = session.lastInputAt;
-      if (submit) setTimeout(() => {
-        if (session.process !== target) return;
-        target.write('\r');
-        // Right after a slash command, such as an effort switch, Claude Code can
-        // swallow that Enter too. One more submits a message left in its composer.
-        if (session.agent === 'claude') setTimeout(() => void this.resubmit(session, target, typedAt).catch(() => {}), 1500);
-      }, 500);
+      if (submit) session.submitting = this.submit(session, target, session.lastInputAt).catch(() => 'unsent');
     } else session.process.write(data);
     // Terminal replies, focus changes and mouse reports are not manual typing.
     if (!coordinator && !terminalReport(data)) { session.attention = false; session.lastInputAt = new Date().toISOString(); }
@@ -465,14 +457,43 @@ export class Sessions extends EventEmitter {
     return { delivered: true, sessionId: id, name: session.name, note: 'Text delivered to the terminal. Check the screen for CLI readiness or permission prompts; delivery does not confirm the agent accepted the task.' };
   }
 
-  // A long paste can still be settling, so it is checked up to three times.
-  async resubmit(session, target, typedAt, tries = 3) {
-    // Text the person typed in the terminal since then is theirs to send.
-    if (session.process !== target || session.lastInputAt !== typedAt) return;
-    const { screen } = await this.read(session.id, 150);
-    if (terminalPrompt(screen) || !composerText(screen)) return;
+  // A message for the agent, pasted as one prompt and submitted. Never into an open
+  // menu: the paste or its Enter would answer the menu and the message would be lost.
+  // Resolves once the CLI took the message ('delivered'), or with 'unsent' when Claude
+  // Code still holds it in its composer after several Enters.
+  async deliver(id, text, { own = false } = {}) {
+    await this.checkPrompt(id);
+    const result = this.input(id, text, { coordinator: true, submit: true, own });
+    return { ...result, status: await this.get(id).submitting };
+  }
+
+  async checkPrompt(id) {
+    const session = this.get(id);
+    if (!session.process) throw new Error('This terminal is stopped. Resume it before sending a message.');
+    if (session.agent !== 'shell' && terminalPrompt((await this.read(id, 60)).screen))
+      throw Object.assign(new Error('The agent is asking a question in the terminal. Answer it first; your message waits.'), { status: 409, prompt: true });
+  }
+
+  // Enter after a paste. The native CLI finishes handling a paste asynchronously, so a
+  // quick Enter can be swallowed by a paste guard (especially after resume), and right
+  // after a slash command, such as an effort switch, Claude Code can swallow it too.
+  // While Claude Code's composer still holds the text, Enter is pressed again; a long
+  // paste can still be settling, so that is checked a few times.
+  async submit(session, target, typedAt) {
+    await sleep(500);
+    if (session.process !== target) return 'unsent';
     target.write('\r');
-    if (tries > 1) setTimeout(() => void this.resubmit(session, target, typedAt, tries - 1).catch(() => {}), 1500);
+    if (session.agent !== 'claude') return 'delivered';
+    for (let tries = 3; ; tries--) {
+      await sleep(1500);
+      if (session.process !== target) return 'unsent';
+      // Text the person typed in the terminal since then is theirs to send.
+      if (session.lastInputAt !== typedAt) return 'delivered';
+      const { screen } = await this.read(session.id, 150);
+      if (terminalPrompt(screen) || !composerText(screen)) return 'delivered';
+      if (!tries) return 'unsent';
+      target.write('\r');
+    }
   }
 
   // Keys Mr. Mak presses on the user's behalf, such as menu navigation. They are

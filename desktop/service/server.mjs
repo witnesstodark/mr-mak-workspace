@@ -136,7 +136,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
           focus(session.id); return session;
         }
         case 'read_chat': return sessions.read(args.id);
-        case 'send_to_chat': return sessions.input(args.id, args.text, { coordinator: true, submit: true });
+        case 'send_to_chat': return sessions.deliver(args.id, args.text);
         case 'attach_files': return attach(args.id, args.paths, true);
         case 'focus_chat': return focus(args.id);
         case 'rename_chat': return sessions.rename(args.id, args.name);
@@ -402,7 +402,9 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
             const session = sessions.get(id), text = typeof data.text === 'string' ? data.text : '';
             const paths = Array.isArray(data.paths) && data.paths.length ? await attachments.paths(data.paths) : [];
             if (!text.trim() && !paths.length) throw new Error('Write a message or attach a file.');
-            return json(response, 200, sessions.input(id, `${text}${paths.length ? `${text ? '\n' : ''}${attachmentText(paths, session.agent)}` : ''}`, { coordinator: true, submit: true }));
+            // An open menu holds the message: the desktop keeps it and sends it once the menu closes.
+            try { return json(response, 200, await sessions.deliver(id, `${text}${paths.length ? `${text ? '\n' : ''}${attachmentText(paths, session.agent)}` : ''}`)); }
+            catch (error) { if (error.prompt) return json(response, 409, { error: error.message, prompt: true }); throw error; }
           }
           if (method === 'POST' && action === 'focus') return json(response, 200, focus(id));
           if (method === 'POST' && action === 'stop') return json(response, 200, sessions.stop(id));
