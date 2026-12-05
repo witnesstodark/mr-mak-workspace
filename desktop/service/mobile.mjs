@@ -5,7 +5,7 @@ import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { WebSocketServer, WebSocket } from 'ws';
 import QRCode from 'qrcode';
-import { body, equalSecret, json, publicError, readJson, realFile, saveJson, secret, sleep } from './util.mjs';
+import { body, equalSecret, json, publicError, readJson, realFile, saveJson, secret } from './util.mjs';
 import { serveFile } from './files.mjs';
 import { MAX_IMAGE_BYTES, attachmentText } from './attachments.mjs';
 import { inventory } from './agents.mjs';
@@ -246,6 +246,8 @@ export class MobileGateway {
       return item.path;
     });
     if (!text.trim() && !paths.length) fail('Write a message or attach an image.');
+    // An open menu would take the message as its answer; the draft stays on the phone.
+    await this.sessions.checkPrompt(id);
     const receipt = { key, hash, requestId: data.requestId, sessionId: id, status: 'sending', at: new Date().toISOString() };
     const operation = (async () => {
       this.state.receipts.push(receipt);
@@ -261,14 +263,12 @@ export class MobileGateway {
         const current = this.session(id), process = current.process;
         if (!process) { receipt.status = 'failed'; receipt.error = 'The chat stopped before delivery.'; return; }
         if (!this.active || !this.state.devices.some(item => item.id === device.id && this.validDevice(item))) { receipt.status = 'failed'; receipt.error = 'This phone was disconnected before delivery.'; return; }
-        const clean = `${text}${paths.length ? '\n' + attachmentText(paths, current.agent) : ''}`.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').replaceAll('\r', '');
-        try {
-          // A whole prompt is pasted in one write; desktop selection/geometry is untouched.
-          this.sessions.input(id, `\x1b[200~${clean}\x1b[201~`);
-          await sleep(500);
-          if (current.process !== process) throw new Error('The terminal changed during delivery.');
-          this.sessions.input(id, '\r'); receipt.status = 'delivered';
-        } catch { receipt.status = 'uncertain'; receipt.error = 'Check the terminal before sending again. Delivery could not be confirmed.'; }
+        let result;
+        // A refusal (an open menu, typing in the terminal) comes before anything is written.
+        try { result = await this.sessions.deliver(id, `${text}${paths.length ? '\n' + attachmentText(paths, current.agent) : ''}`, { own: true }); }
+        catch (error) { receipt.status = 'failed'; receipt.error = `${publicError(error)} Nothing was sent.`; return; }
+        if (result.status === 'delivered') receipt.status = 'delivered';
+        else { receipt.status = 'uncertain'; receipt.error = 'The message may still be in the terminal composer. Check the terminal before sending again.'; }
       });
       this.queues.set(id, delivery);
       try { await delivery; await this.save(); return receipt; }

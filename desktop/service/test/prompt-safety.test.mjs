@@ -4,7 +4,7 @@ import { answerPrompt, readPrompt, terminalPrompt } from '../terminal-prompt.mjs
 
 function fixture() {
   const state = { command: 'echo first', selected: 0, visible: true, process: {}, writes: [], afterKey: null };
-  const screen = () => state.visible ? ['Allow command?', `$ ${state.command}`, '', ...['Yes, proceed', 'Yes, always', 'No'].map((label, i) => `${i === state.selected ? '>' : ' '} ${i + 1}. ${label}`), 'Press enter to confirm'].join('\n') : 'Working...';
+  const screen = () => state.visible ? ['Allow command?', `$ ${state.command}`, ...(state.notice ? [state.notice] : []), '', ...['Yes, proceed', 'Yes, always', 'No'].map((label, i) => `${i === state.selected ? '>' : ' '} ${i + 1}. ${label}`), 'Press enter to confirm'].join('\n') : 'Working...';
   const sessions = { get: () => ({ process: state.process }), read: async () => ({ screen: screen() }), keys: (_, data) => {
     state.writes.push(data);
     if (data === '\x1b[B') state.selected++;
@@ -42,6 +42,22 @@ test('approval revalidates the command after moving the menu selection', async (
   state.afterKey = () => { state.command = 'echo replacement'; };
   await assert.rejects(answerPrompt(sessions, 'chat', prompt.id, 1), error => error.status === 409);
   assert.deepEqual(state.writes, ['\x1b[B']);
+});
+
+test("Claude Code's auto-block countdown ticking does not invalidate the approval", async () => {
+  const { state, sessions } = fixture();
+  const notice = left => `⚠ Claude Code will automatically block this request in ${left}, to avoid holding up an unattended session`;
+  state.notice = notice('0:39');
+  const prompt = await readPrompt(sessions, 'chat');
+  state.notice = notice('0:38');
+  state.afterKey = () => { state.notice = notice('0:37'); };
+  assert.deepEqual(await answerPrompt(sessions, 'chat', prompt.id, 1), { delivered: true, choice: 1, option: 'Yes, always' });
+  assert.deepEqual(state.writes, ['\x1b[B', '\r']);
+  // Other changes on that line still need a new approval.
+  const again = fixture(); again.state.notice = notice('0:39');
+  const shown = await readPrompt(again.sessions, 'chat');
+  again.state.notice = notice('0:39').replace('block', 'allow');
+  await assert.rejects(answerPrompt(again.sessions, 'chat', shown.id, 0), error => error.status === 409);
 });
 
 test('a simultaneous or repeated approval cannot submit twice', async () => {

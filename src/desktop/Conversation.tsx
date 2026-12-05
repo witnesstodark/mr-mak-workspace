@@ -23,6 +23,8 @@ interface Message { id: string; role: 'user' | 'assistant' | 'system'; text: str
 interface Transcript { supported: boolean; messages: Message[]; activity?: ToolActivity[]; agents?: WorkingAgent[]; commands?: BackgroundCommand[]; truncated?: boolean; prompt?: TerminalPromptData | null }
 interface Draft { text: string; paths: string[] }
 
+// Read in event handlers only; render reads the polled `now`.
+const clock = () => Date.now()
 const time = (value: string) => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 const draftKey = (id: string) => `mrmak.chatDraft.${id}`
 const fileName = (file: string) => file.split(/[\\/]/).filter(Boolean).pop() || file
@@ -34,6 +36,15 @@ function savedDraft(id: string): Draft {
 }
 function saveDraft(id: string, draft: Draft) {
   try { localStorage.setItem(draftKey(id), JSON.stringify(draft)) } catch { /* The draft stays in memory. */ }
+}
+// A message that never reached the CLI goes back in front of the draft.
+const restored = (current: Draft, back: Draft): Draft => ({ text: current.text ? `${back.text}\n\n${current.text}` : back.text, paths: [...back.paths, ...current.paths.filter(item => !back.paths.includes(item))] })
+// Also when its view closed while the server held it: the message goes in front of the
+// chat's saved draft, and the chat's open view takes it into its composer.
+const restoredEvent = 'mrmak-draft-restored'
+function restoreDraft(id: string, back: Draft) {
+  saveDraft(id, restored(savedDraft(id), back))
+  window.dispatchEvent(new CustomEvent(restoredEvent, { detail: id }))
 }
 
 function MessageLink({ href, sessionId, children }: { href?: string; sessionId: string; children: React.ReactNode }) {
@@ -62,7 +73,11 @@ export default function Conversation({ session, connected, agentLabel, openTermi
   const scroller = useRef<HTMLDivElement>(null), area = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null)
   const follow = useRef(true), [showJump, setShowJump] = useState(false)
   const [draft, setDraft] = useState(() => savedDraft(session.id))
-  const [sending, setSending] = useState(false), [uploading, setUploading] = useState(false), [voiceBusy, setVoiceBusy] = useState(false), [status, setStatus] = useState('')
+  // A sent message stays in the chat body until the transcript shows it. 'queued' waits for
+  // an open terminal menu to close; 'unsent' is still in the CLI's composer after several Enters.
+  const [pending, setPending] = useState<{ text: string, paths: string[], stage: 'sending' | 'queued' | 'sent' | 'unsent', after?: string | null, at?: number } | null>(null)
+  const sawPrompt = useRef(false)
+  const [sending,setSending] = useState(false), [uploading, setUploading] = useState(false), [voiceBusy, setVoiceBusy] = useState(false), [status, setStatus] = useState('')
   const [dragging, setDragging] = useState(false)
   const { info: dictation } = useDictation()
   const running = session.status === 'running', working = running && session.activity === 'working'
@@ -111,6 +126,33 @@ export default function Conversation({ session, connected, agentLabel, openTermi
   for (let index = 0; index < messages.length; index++) if (messages[index].role === 'user') readStart = index
   const latestUserId = messages[readStart]?.role === 'user' ? messages[readStart].id : null
   useEffect(() => () => stopReading(), [latestUserId, session.id, stopReading])
+  const held = pending && !(pending.stage === 'sent' && latestUserId !== pending.after) ? pending : null
+  // Sent while idle but not in the transcript after a while: it may not have reached the agent.
+  const missing = held?.stage === 'sent' && !working && !!held.at && now - held.at > 30000
+  // A queued message goes once its menu was seen and closed, or when no menu showed up here
+  // for a few refreshes (the server checks the terminal again and queues it again if needed).
+  const sendRef = useRef<typeof send>(async () => {})
+  const menuOpen = !!transcript?.prompt, queuedAt = held?.stage === 'queued' ? held.at || 0 : 0
+  useEffect(() => {
+    if (!queuedAt) return
+    if (menuOpen) { sawPrompt.current = true; return }
+    if (sawPrompt.current || now - queuedAt > 6000) void sendRef.current(true)
+  }, [queuedAt, menuOpen, now])
+  // Leaving the view (Terminal, another chat) drops this state: a queued message that never
+  // reached the CLI goes back to the chat's saved draft instead. A send still on its way
+  // when the view closes is finished by `send`.
+  const heldRef = useRef(held), open = useRef(true)
+  useEffect(() => { heldRef.current = held })
+  useEffect(() => {
+    open.current = true
+    const take = (event: Event) => { if ((event as CustomEvent<string>).detail === session.id) setDraft(savedDraft(session.id)) }
+    window.addEventListener(restoredEvent, take)
+    return () => {
+      open.current = false; window.removeEventListener(restoredEvent, take)
+      const back = heldRef.current
+      if (back?.stage === 'queued') restoreDraft(session.id, back)
+    }
+  }, [session.id])
   // A message rewound from the terminal no longer has an open editor.
   const openEdit = editing && (rewinding || messages.some(message => message.id === editing.id)) ? editing : null
   function readAloud(id: string) {
@@ -170,21 +212,42 @@ export default function Conversation({ session, connected, agentLabel, openTermi
     return () => { window.removeEventListener('mrmak-attach-file', pick); window.removeEventListener('mrmak-file-drop', nativeDrop) }
   }, [])
 
-  async function send() {
-    const text = draft.text.trimEnd()
-    if (sending || uploading || voiceBusy || !connected || !running || (!text.trim() && !draft.paths.length)) return
+  // `resend` sends the queued message held in the chat body instead of the draft.
+  async function send(resend = false) {
+    const source = resend && held ? held : draft
+    const text = source.text.trimEnd(), paths = source.paths
+    if (sending || uploading || voiceBusy || !connected || !running || (!text.trim() && !paths.length)) return
     setSending(true); setStatus('')
+    // A message leaves the composer at once and waits in the chat body, so the send does not look stuck.
+    // Slash commands are not conversation messages, so they never show up in the transcript.
+    const shown = !text.trimStart().startsWith('/') || (resend && !!held)
+    if (shown) { setPending({ text, paths, stage: 'sending' }); if (!resend) setDraft({ text: '', paths: [] }); follow.current = true }
     try {
-      await api(`/sessions/${session.id}/send`, { text, paths: draft.paths })
-      // A picker command unmounts this view immediately, before its draft effect
-      // can run. Clear the saved draft now so returning cannot resend it.
-      saveDraft(session.id, { text: '', paths: [] })
-      setDraft({ text: '', paths: [] }); setCaret(0); follow.current = true; setShowJump(false)
+      const result = await api<{ status?: 'delivered' | 'unsent' }>(`/sessions/${session.id}/send`, { text, paths })
+      if (!resend) {
+        // A picker command unmounts this view immediately, before its draft effect
+        // can run. Clear the saved draft now so returning cannot resend it.
+        saveDraft(session.id, { text: '', paths: [] })
+        setDraft({ text: '', paths: [] }); setCaret(0)
+      }
+      follow.current = true; setShowJump(false)
       if (terminalCommand(commands, text)) openTerminal()
+      if (shown) setPending({ text, paths, stage: result.status === 'unsent' ? 'unsent' : 'sent', after: latestUserId, at: clock() })
       void reload.current()
-    } catch (error) { setStatus(`${error instanceof Error ? error.message : String(error)} Your draft is kept.`) }
-    finally { setSending(false); input.current?.focus() }
+    } catch (error) {
+      // The chat was switched while the server held the message: whatever held it, the
+      // message goes back to the chat's draft (an unshown command never left it).
+      if (!open.current) { if (shown) restoreDraft(session.id, { text, paths }); return }
+      // A menu is open in the terminal: the message waits and goes once it closes.
+      if ((error as { data?: { prompt?: boolean } }).data?.prompt) { sawPrompt.current = false; setPending({ text, paths, stage: 'queued', at: clock() }); if (!resend) setDraft({ text: '', paths: [] }); follow.current = true; return }
+      setPending(null)
+      if (shown) setDraft(current => restored(current, { text, paths }))
+      setStatus(`${error instanceof Error ? error.message : String(error)} Your draft is kept.`)
+    } finally { setSending(false); input.current?.focus() }
   }
+  useEffect(() => { sendRef.current = send })
+  // The held message goes back to the composer, in front of anything typed since.
+  function unsend() { if (held) setDraft(current => restored(current, held)); setPending(null) }
   const stop = () => api(`/sessions/${session.id}/input`, { text: '\x1b', paste: false, submit: false }).catch(reportError)
   // Claude Code rewinds to before the message (files stay as they are), then the edited text is sent.
   const canEdit = session.agent === 'claude' && connected && running && !working && !transcript?.prompt
@@ -246,6 +309,14 @@ export default function Conversation({ session, connected, agentLabel, openTermi
         </div>}
         {!!transcript?.activity?.length && <details className="conversation-activity"><summary>Recent tool activity</summary>{transcript.activity.map(item => <div key={item.id}><Icon name={item.status === 'running' ? 'terminal' : item.status === 'failed' ? 'bell' : 'history'} size={13} /><span>{item.name}</span><small>{item.status === 'running' && !running ? 'interrupted' : item.status}{item.at && ` · ${time(item.at)}`}</small></div>)}</details>}
         {transcript?.prompt && <TerminalPrompt prompt={transcript.prompt} answering={answering} onAnswer={choice => void answer(transcript.prompt!, choice)} onOpenTerminal={openTerminal} />}
+        {held && <article className="conversation-message user pending">
+          <header><span>You</span></header>
+          {held.text.trim() && <div className="conversation-copy-text">{held.text}</div>}
+          {(held.stage === 'sending' || held.stage === 'sent') && !missing && <p className="conversation-checking" role="status">{held.stage === 'sending' ? 'Sending' : `Waiting for ${agentLabel}`}<span className="conversation-dots" aria-hidden="true"><i /><i /><i /></span></p>}
+          {held.stage === 'queued' && <p className="conversation-checking" role="status">{agentLabel} is asking a question above. This message goes once it is answered.<button type="button" onClick={unsend}>Back to composer</button></p>}
+          {held.stage === 'unsent' && <p className="conversation-checking warn" role="alert">Not sent: it is still in the terminal's composer.<button type="button" onClick={openTerminal}>Open terminal</button><button type="button" onClick={() => setPending(null)}>Dismiss</button></p>}
+          {missing && <p className="conversation-checking warn" role="alert">This message has not appeared in the conversation.<button type="button" onClick={openTerminal}>Open terminal</button><button type="button" onClick={unsend}>Back to composer</button></p>}
+        </article>}
         {working && <p className="conversation-working"><i />{agentLabel} is working…</p>}
         {!transcript?.prompt && (session.activity === 'waiting' || stale || readError) && <div className="conversation-notice" role="status"><p>{readError || (session.activity === 'waiting' ? `${agentLabel} is waiting for you in the terminal.` : 'No new messages for a while. A permission prompt or question may be waiting in the terminal.')}</p><button type="button" onClick={openTerminal}><Icon name="terminal" size={14} />Open terminal</button></div>}
       </div>

@@ -41,7 +41,8 @@ export async function api<T>(path: string, data?: unknown, method?: string, opti
     body: data === undefined ? undefined : JSON.stringify(data),
   })
   const value = await response.json()
-  if (!response.ok) throw new Error(value.error || `Request failed (${response.status})`)
+  // `data` keeps the answer's other fields, such as a message held behind an open menu.
+  if (!response.ok) throw Object.assign(new Error(value.error || `Request failed (${response.status})`), { status: response.status, data: value })
   return value as T
 }
 export function pickFiles(): Promise<string[]> {

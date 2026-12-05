@@ -59,6 +59,18 @@ bound to one chat. A new chat opens in Terminal until it has a conversation, sin
 the CLI may first ask about folder trust or sign-in. The last chosen view becomes
 the default for other chats.
 
+Every message from Conversation, the phone and the coordinator goes
+through `Sessions.deliver`. It refuses while a menu is open in the terminal, since
+the paste or its Enter would answer the menu. Conversation then keeps the message
+in the chat body and sends it once the menu closes; leaving the view puts it back in
+the draft. In a Claude Code or Codex chat, the service presses Enter again while the
+composer still holds the text, and reports `unsent` when it is still there after four
+Enters. Codex on Windows reads a paste as a burst of keys and can turn an early Enter
+into a new line; only the message or its paste placeholder in its last `› ` line counts,
+not the dim example of an empty composer.
+A sent message stays in the chat body until the transcript shows it, and is
+flagged when it has not appeared 30 seconds later with the agent idle.
+
 `terminal-prompt.mjs` recognizes a numbered CLI menu with one selected option at
 the bottom of the terminal screen. Conversation shows it as buttons. An answer
 names the menu it saw; the service re-reads the screen, rejects a changed menu,

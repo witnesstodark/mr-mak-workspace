@@ -17,6 +17,8 @@ const COMPOSER = /^[❯›](?:\s|$)/;
 // Claude Code's own-answer option: focused, it becomes a text field.
 const FREE_TEXT = /^Type something\.?$/;
 const EDITOR_HINT = /\s*·\s*ctrl\+g to edit in [^·]*?(?=\s*·|$)/i;
+// Claude Code counts down before it blocks an unattended approval; only the time ticks.
+const COUNTDOWN = /(\bautomatically \w+ this request in )\d+(?::\d{2})?s?\b/i;
 const clean = line => line.replace(/^[\s│┃║▌▐|]+/, '').replace(/[\s│┃║▐|]+$/, '');
 
 const prove = proof => createHash('sha256').update(JSON.stringify(proof)).digest('hex');
@@ -88,6 +90,21 @@ export function composerText(screen) {
   return null;
 }
 
+// Whether Codex's composer still holds `message`. Its composer is the last "› " line,
+// above the model and shortcut footer; empty, it shows a dim example such as "Ask Codex
+// to do anything", so only the message itself (or Codex's paste placeholder) counts.
+export function codexHolds(screen, message) {
+  const lines = String(screen || '').split('\n').map(clean);
+  const words = value => value.replace(/\s+/g, ' ').trim();
+  const first = words(String(message || '').split('\n').find(line => line.trim()) || '').slice(0, 40);
+  for (let index = lines.length - 1; index >= Math.max(0, lines.length - 12); index--) {
+    if (!/^›(?:\s|$)/.test(lines[index])) continue;
+    const text = words(lines[index].slice(1));
+    return /^\[Pasted Content/.test(text) || (!!first && !!text && (text.startsWith(first) || first.startsWith(text)));
+  }
+  return false;
+}
+
 export function terminalPrompt(screen) {
   const raw = String(screen || '').split('\n');
   const lines = raw.map(clean);
@@ -138,11 +155,12 @@ export function terminalPrompt(screen) {
     : { ...base, kind: 'single', options: best.options.map(item => item.label), selected: focus, input: best.options.findIndex(item => FREE_TEXT.test(item.label)) };
   // Bind every visible detail and wrapped option, allowing only selection and
   // checkbox changes, including the answered marks of a question's tabs. The key
-  // hint gains "ctrl+g to edit in <editor>" while the free-text option has focus.
+  // hint gains "ctrl+g to edit in <editor>" while the free-text option has focus, and
+  // the auto-block countdown ticks every second.
   const proof = lines.slice(0, end + 1).map(line => {
     const option = OPTION.exec(line), submit = SUBMIT.exec(line);
     if (option) return `${option[2]}. ${option[3].replace(CHECKBOX, '[ ] $2')}`;
-    return submit ? submit[2] : line.replace(/[☐☑☒]/g, '☐').replace(EDITOR_HINT, '');
+    return submit ? submit[2] : line.replace(/[☐☑☒]/g, '☐').replace(EDITOR_HINT, '').replace(COUNTDOWN, '$1…');
   });
   return { id: prove(proof), ...prompt };
 }

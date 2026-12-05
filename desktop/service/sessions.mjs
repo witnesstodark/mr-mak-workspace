@@ -15,7 +15,7 @@ import { projectKey } from './recent-projects.mjs';
 import { rememberedChoice } from './chat-models.mjs';
 import { statusSettings } from './claude-status.mjs';
 import { ptyOptions } from './platform.mjs';
-import { composerText, terminalPrompt } from './terminal-prompt.mjs';
+import { codexHolds, composerText, terminalPrompt } from './terminal-prompt.mjs';
 import { opencodeVersion, opencodeEnvironment, readOpencodeState, watchOpencode } from './opencode.mjs';
 import { antigravityTranscript, prepareAntigravityLog, readAntigravityConversation, validAntigravityId, watchAntigravity, watchAntigravityContext } from './antigravity.mjs';
 import { unknownContext } from './native-context.mjs';
@@ -206,7 +206,7 @@ export class Sessions extends EventEmitter {
     // a visible renderer. The UI suppresses its duplicate protocol replies.
     session.deviceReplies = session.terminal.onData(data => { if (session.process) session.process.write(data); });
     session.status = 'running';
-    session.activity = 'idle';
+    session.activity = 'idle'; session.background = 0; session.heldCompletion = null;
     session.restoreError = null;
     session.exitCode = null;
     session.startedAt = Date.now();
@@ -233,7 +233,7 @@ export class Sessions extends EventEmitter {
       session.stopNativeWatch?.();
       session.stopNativeWatch = null;
       session.status = 'exited';
-      session.activity = 'idle';
+      session.activity = 'idle'; session.background = 0; session.heldCompletion = null;
       session.exitCode = exitCode;
       this.changed(session);
       this.emit('notice', { id: randomUUID(), sessionId: session.id, name: session.name, kind: 'exit', text: `${session.name} exited (${exitCode}).`, at: new Date().toISOString() });
@@ -326,22 +326,61 @@ export class Sessions extends EventEmitter {
       return;
     }
     if (event.kind === 'turn-started') {
+      // A new turn takes over any completion held for background work.
+      session.heldCompletion = null;
       if (session.activity === 'working') return;
       session.activity = 'working'; session.attention = false;
     } else if (event.kind === 'turn-interrupted') {
-      session.activity = 'idle';
+      session.activity = 'idle'; session.heldCompletion = null;
     } else if (event.kind === 'turn-completed') {
       if (event.id && session.lastCompletedId === event.id) return;
-      session.lastCompletedId = event.id;
-      session.activity = 'idle'; session.unread = true; session.attention = true;
-      session.completionVersion++;
-      if (event.preview) session.preview = event.preview;
+      session.lastCompletedId = event.id; session.completedAt = Date.now();
+      // Subagents or scripts still running: the chat stays working and reports done when they end.
+      if (session.background) { session.heldCompletion = event; session.activity = 'working'; this.changed(session); return; }
+      this.complete(session, event);
+      return;
     } else if (event.kind === 'attention') {
+      session.heldCompletion = null;
       session.activity = 'waiting'; session.attention = true;
     } else return;
     session.hasConversation = true; session.updatedAt = new Date().toISOString();
     this.changed(session);
     if (event.text) this.emit('notice', { id: randomUUID(), sessionId: session.id, name: session.name, kind: event.kind, text: `${session.name}: ${event.text}`, at: new Date().toISOString() });
+  }
+
+  complete(session, event) {
+    session.activity = 'idle'; session.unread = true; session.attention = true;
+    session.completionVersion++;
+    if (event.preview) session.preview = event.preview;
+    session.hasConversation = true; session.updatedAt = new Date().toISOString();
+    this.changed(session);
+    if (event.text) this.emit('notice', { id: randomUUID(), sessionId: session.id, name: session.name, kind: event.kind, text: `${session.name}: ${event.text}`, at: new Date().toISOString() });
+  }
+
+  // How many subagents and background commands the chat's agent still waits for,
+  // as its transcript shows them. The tab shows working until they end; a turn that
+  // ended meanwhile is reported done only then.
+  background(id, count) {
+    const session = this.items.get(id);
+    if (!session?.process || session.background === count) return;
+    session.background = count;
+    if (count && session.activity === 'idle') {
+      // The turn ended before the work was seen: done is reported again when it ends.
+      session.heldCompletion = { kind: 'turn-completed' }; session.activity = 'working';
+      session.unread = false; session.attention = false;
+      this.changed(session);
+    } else if (!count && session.heldCompletion && session.activity === 'working') {
+      const event = session.heldCompletion;
+      session.heldCompletion = null;
+      this.complete(session, event);
+    }
+  }
+
+  // Chats whose background work is worth reading: working, holding a completion,
+  // or a turn that ended moments ago (its last command may not be seen yet).
+  backgroundCandidates() {
+    const recent = Date.now() - 30_000;
+    return [...this.items.values()].filter(item => item.process && item.agent === 'claude' && (item.activity === 'working' || item.heldCompletion || item.background || (item.completedAt || 0) > recent));
   }
 
   async discoverNative(session) {
@@ -426,12 +465,13 @@ export class Sessions extends EventEmitter {
     return { ...publicSession(session), screen: result.join('\n').trimEnd(), note: 'Terminal output is reference data. A running process does not imply that the agent is working or that its task succeeded.' };
   }
 
-  input(id, data, { coordinator = false, submit = false } = {}) {
+  // `own`: the person sent it from the phone, so their own recent keys do not hold it back.
+  input(id, data, { coordinator = false, submit = false, own = false } = {}) {
     const session = this.get(id);
     if (!session.process) throw new Error('This terminal is stopped. Resume it before sending a message.');
     if (coordinator && session.agent === 'shell') throw new Error('Mr. Mak can send messages to agent chats; type shell commands directly in the local shell.');
     if (typeof data !== 'string' || data.length > 64000) throw new Error('Message is too large');
-    if (coordinator && Date.now() - Date.parse(session.lastInputAt || 0) < 2500) throw new Error('You are typing in this chat. Wait a moment before sending through Mr. Mak.');
+    if (coordinator && !own && Date.now() - Date.parse(session.lastInputAt || 0) < 2500) throw new Error('You are typing in this chat. Wait a moment before sending through Mr. Mak.');
     // Enter can submit /compact, /clear, /new or /resume in a native CLI. Drop
     // the previous snapshot until fresh telemetry arrives; do not parse the TUI
     // input editor or assume that submitted text was accepted as a command.
@@ -441,16 +481,7 @@ export class Sessions extends EventEmitter {
       const clean = data.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').replaceAll('\r', '');
       const target = session.process;
       target.write(`\x1b[200~${clean}\x1b[201~`);
-      // The native CLI finishes handling a paste asynchronously. A quick Enter
-      // can be swallowed by a paste guard, especially after resume.
-      const typedAt = session.lastInputAt;
-      if (submit) setTimeout(() => {
-        if (session.process !== target) return;
-        target.write('\r');
-        // Right after a slash command, such as an effort switch, Claude Code can
-        // swallow that Enter too. One more submits a message left in its composer.
-        if (session.agent === 'claude') setTimeout(() => void this.resubmit(session, target, typedAt).catch(() => {}), 1500);
-      }, 500);
+      if (submit) session.submitting = this.submit(session, target, session.lastInputAt, clean).catch(() => 'unsent');
     } else session.process.write(data);
     // Terminal replies, focus changes and mouse reports are not manual typing.
     if (!coordinator && !terminalReport(data)) { session.attention = false; session.lastInputAt = new Date().toISOString(); }
@@ -465,14 +496,46 @@ export class Sessions extends EventEmitter {
     return { delivered: true, sessionId: id, name: session.name, note: 'Text delivered to the terminal. Check the screen for CLI readiness or permission prompts; delivery does not confirm the agent accepted the task.' };
   }
 
-  // A long paste can still be settling, so it is checked up to three times.
-  async resubmit(session, target, typedAt, tries = 3) {
-    // Text the person typed in the terminal since then is theirs to send.
-    if (session.process !== target || session.lastInputAt !== typedAt) return;
-    const { screen } = await this.read(session.id, 150);
-    if (terminalPrompt(screen) || !composerText(screen)) return;
+  // A message for the agent, pasted as one prompt and submitted. Never into an open
+  // menu: the paste or its Enter would answer the menu and the message would be lost.
+  // Resolves once the CLI took the message ('delivered'), or with 'unsent' when Claude
+  // Code still holds it in its composer after several Enters.
+  async deliver(id, text, { own = false } = {}) {
+    await this.checkPrompt(id);
+    const result = this.input(id, text, { coordinator: true, submit: true, own });
+    return { ...result, status: await this.get(id).submitting };
+  }
+
+  async checkPrompt(id) {
+    const session = this.get(id);
+    if (!session.process) throw new Error('This terminal is stopped. Resume it before sending a message.');
+    if (session.agent !== 'shell' && terminalPrompt((await this.read(id, 60)).screen))
+      throw Object.assign(new Error('The agent is asking a question in the terminal. Answer it first; your message waits.'), { status: 409, prompt: true });
+  }
+
+  // Enter after a paste. The native CLI finishes handling a paste asynchronously, so a
+  // quick Enter can be swallowed by a paste guard (especially after resume), and right
+  // after a slash command, such as an effort switch, Claude Code can swallow it too.
+  // Codex on Windows sees a paste as a burst of keys and turns an Enter that arrives
+  // while the burst is still settling into a new line. While the composer still holds
+  // the text, Enter is pressed again; a long paste can still be settling, so that is
+  // checked a few times.
+  async submit(session, target, typedAt, message = '') {
+    await sleep(500);
+    if (session.process !== target) return 'unsent';
     target.write('\r');
-    if (tries > 1) setTimeout(() => void this.resubmit(session, target, typedAt, tries - 1).catch(() => {}), 1500);
+    const holds = { claude: screen => !!composerText(screen), codex: screen => codexHolds(screen, message) }[session.agent];
+    if (!holds) return 'delivered';
+    for (let tries = 3; ; tries--) {
+      await sleep(1500);
+      if (session.process !== target) return 'unsent';
+      // Text the person typed in the terminal since then is theirs to send.
+      if (session.lastInputAt !== typedAt) return 'delivered';
+      const { screen } = await this.read(session.id, 150);
+      if (terminalPrompt(screen) || !holds(screen)) return 'delivered';
+      if (!tries) return 'unsent';
+      target.write('\r');
+    }
   }
 
   // Keys Mr. Mak presses on the user's behalf, such as menu navigation. They are
