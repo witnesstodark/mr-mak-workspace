@@ -16,7 +16,7 @@ impl Drop for WindowIcons {
     }
 }
 
-fn app_id(app: &tauri::AppHandle, label: &str) -> String {
+pub fn app_id(app: &tauri::AppHandle, label: &str) -> String {
     format!("{}.windows.{label}", app.config().identifier)
 }
 

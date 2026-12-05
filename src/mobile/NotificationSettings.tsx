@@ -8,9 +8,9 @@ interface PushStatus { publicKey: string; enabled: boolean }
 const keyBytes = (key: string) => Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(key.length / 4) * 4, '=')), char => char.charCodeAt(0))
 const supported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
 
-// Notifications when a chat waits for you. iPhone offers them only to the installed app.
+// Notifications when a chat finishes a turn, waits for you or reports an error. iPhone offers them only to the installed app.
 export default function NotificationSettings({ disabled }: { disabled: boolean }) {
-  const [info, setInfo] = useState<PushStatus | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const [info, setInfo] = useState<PushStatus | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [note, setNote] = useState('')
   useEffect(() => {
     if (!supported()) return
     let active = true
@@ -41,9 +41,17 @@ export default function NotificationSettings({ disabled }: { disabled: boolean }
     } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)) }
     finally { setBusy(false) }
   }
+  // A round trip through the push service, so a failure shows its reason here.
+  async function sendTest() {
+    setBusy(true); setError(''); setNote('')
+    try { await mobileApi('/push/test', {}); setNote('Sent. A notification should appear in a few seconds.') }
+    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)) }
+    finally { setBusy(false) }
+  }
   return <fieldset className="mobile-reading-settings"><legend>Notifications</legend>
     {!supported() ? <p>On iPhone, add Mr. Mak to your Home Screen and open it from there to turn on notifications.</p>
-      : <><p>{info?.enabled ? 'This phone is notified when a chat is waiting for you, unless that chat is open on a phone screen or muted with its bell.' : 'Get a notification when a chat is waiting for you.'}</p><button onClick={() => void toggle()} disabled={disabled || busy || !info}>{info?.enabled ? 'Turn off notifications' : 'Turn on notifications'}</button></>}
+      : <><p>{info?.enabled ? 'This phone is notified when a chat finishes a turn, waits for you or reports an error, unless that chat is open on a phone screen or muted with its bell.' : 'Get a notification when a chat finishes a turn, waits for you or reports an error.'}</p><button onClick={() => void toggle()} disabled={disabled || busy || !info}>{info?.enabled ? 'Turn off notifications' : 'Turn on notifications'}</button>{info?.enabled && <button onClick={() => void sendTest()} disabled={disabled || busy}>Send a test notification</button>}</>}
+    {note && <p role="status">{note}</p>}
     {error && <p role="alert">{error}</p>}
   </fieldset>
 }

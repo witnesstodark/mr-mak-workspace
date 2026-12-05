@@ -41,7 +41,6 @@ export class MobileGateway {
     this.state = { enabled: false, devices: [], receipts: [], ...await readJson(this.file, {}) };
     // A process restart cannot prove whether an interrupted write reached the CLI.
     for (const receipt of this.state.receipts) if (receipt.status === 'sending') receipt.status = 'uncertain';
-    this.push.watch(this.sessions.list());
     this.server = http.createServer((request, response) => this.request(request, response));
     this.server.requestTimeout = 30000; this.server.headersTimeout = 15000;
     await new Promise((resolve, reject) => { this.server.once('error', reject); this.server.listen(0, '127.0.0.1', resolve); });
@@ -56,7 +55,8 @@ export class MobileGateway {
       } catch { socket.destroy(); }
     });
     this.handlers = {
-      session: session => { if (session.agent !== 'shell') { this.broadcast({ type: 'session', session }); this.push.session(session); } },
+      // owner-alerts.mjs decides when phones are notified (push.notify).
+      session: session => { if (session.agent !== 'shell') this.broadcast({ type: 'session', session }); },
       output: output => { for (const ws of this.clients) if (ws.sessionId === output.id) { if (ws.bufferedAmount > 2 * 1024 * 1024) ws.close(1013, 'Reconnect'); else send(ws, { type: 'output', ...output }); } },
       'screen-cleared': value => this.broadcast({ type: 'screen-cleared', ...value }),
       'terminal-resized': value => this.broadcast({ type: 'terminal-resized', ...value }),
@@ -306,6 +306,7 @@ export class MobileGateway {
         if (media && ['GET', 'HEAD'].includes(method)) { this.session(media[1]); return await this.conversationMedia.serve(request, response, media[1], media[2], device.id, url.searchParams.get('download') === '1'); }
         if (method === 'GET' && route === '/mobile/api/push') return json(response, 200, await this.push.status(device));
         if (method === 'POST' && route === '/mobile/api/push') return json(response, 200, await this.push.subscribe(device, data.subscription));
+        if (method === 'POST' && route === '/mobile/api/push/test') return json(response, 200, await this.push.test(device));
         if (method === 'GET' && route === '/mobile/api/dictation') return json(response, 200, await this.dictation.status());
         if (method === 'POST' && route === '/mobile/api/dictation') return json(response, 200, await this.chooseDictation(data.provider));
         if (method === 'POST' && route === '/mobile/api/transcribe') return json(response, 200, await this.dictation.transcribe(request, device.id, () => this.active && this.state.devices.some(item => item.id === device.id && this.validDevice(item))));

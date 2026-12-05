@@ -50,42 +50,34 @@ async function fixture(t) {
     await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
     return { ws, events };
   };
+  // owner-alerts.mjs decides when a chat needs the person and calls notify with the reason.
   // The phone's push service accepts only an https contact: Tailscale Serve gives one.
-  const wait = async (chat, activity = 'waiting') => {
+  const wait = async (chat, body = 'Waiting for you') => {
     gateway.origin = TAILNET;
-    try { chat.activity = activity; sessions.emit('session', chat); await pause(); } finally { gateway.origin = local; }
+    try { await gateway.push.notify(chat, body); } finally { gateway.origin = local; }
   };
   const [map, hud] = chats.values();
   return { gateway, sessions, repo, request, pair, socket, wait, sent, map, hud };
 }
 
-test('a subscribed phone is notified once when a chat starts waiting, with only its name and id', async t => {
-  const { request, pair, wait, sent, map, hud } = await fixture(t), phone = await pair('Pixel');
+test('a subscribed phone gets the chat name, the reason and its id only', async t => {
+  const { gateway, sessions, request, pair, wait, sent, map, hud } = await fixture(t), phone = await pair('Pixel');
   const status = await request('/push', { subscription: subscription() }, phone.cookie);
   assert.equal(status.status, 200); assert.equal(status.data.enabled, true);
-  await wait(map); await wait(map); await wait(hud, 'working');
-  assert.deepEqual(sent.map(item => item.payload), [{ title: 'Map', body: 'Waiting for you', chat: map.id }]);
+  // A session event alone notifies nobody: owner-alerts.mjs sends one alert per finished turn or request.
+  const local = gateway.origin; gateway.origin = TAILNET; map.activity = 'waiting'; hud.completionVersion = 1; hud.unread = true;
+  sessions.emit('session', map); sessions.emit('session', hud); await pause(); gateway.origin = local;
+  assert.equal(sent.length, 0);
+  await wait(map, 'Finished its turn');
+  assert.deepEqual(sent.map(item => item.payload), [{ title: 'Map', body: 'Finished its turn', chat: map.id }]);
   // The real library accepts the request it would send: VAPID header, encrypted body and a topic per chat.
   const details = webpush.generateRequestDetails(sent[0].target, JSON.stringify(sent[0].payload), sent[0].options);
   assert.match(details.headers.Authorization, /^vapid t=.+, k=/);
   assert.equal(details.headers['Content-Encoding'], 'aes128gcm');
   assert.equal(details.headers.Topic, map.id.replaceAll('-', ''));
   assert.equal(details.headers.Urgency, 'high');
-  await wait(map, 'idle'); await wait(map);
-  assert.equal(sent.length, 2, 'a chat that waits again is announced again');
-});
-
-test('a finished turn notifies once; a chat marked unread by hand does not', async t => {
-  const { gateway, sessions, request, pair, sent, map, hud } = await fixture(t), phone = await pair('Pixel');
-  await request('/push', { subscription: subscription() }, phone.cookie);
-  const emit = async chat => { gateway.origin = TAILNET; sessions.emit('session', chat); await pause(); };
-  map.activity = 'idle'; map.unread = true; map.completionVersion = (map.completionVersion || 0) + 1;
-  await emit(map); await emit(map);
-  assert.deepEqual(sent.map(item => item.payload), [{ title: 'Map', body: 'Finished · your turn', chat: map.id }]);
-  hud.unread = true; await emit(hud);
-  assert.equal(sent.length, 1, 'a manual unread mark keeps the completion version');
-  hud.completionVersion = (hud.completionVersion || 0) + 1; hud.unread = false; await emit(hud);
-  assert.equal(sent.length, 1, 'an answer already read on another device is not announced');
+  await wait(map);
+  assert.equal(sent.length, 2, 'each alert is sent');
 });
 
 test('a phone idle for 31 days or past its expiry gets no notification and its subscription is dropped', async t => {
@@ -115,11 +107,11 @@ test('a chat open on a visible phone is not notified; another chat or a hidden p
   assert.deepEqual(sent.map(item => item.payload.chat), [hud.id]);
   // The phone reports null when it hides the chat or the app.
   ws.send(JSON.stringify({ type: 'viewing', id: null })); await pause(30);
-  await wait(map, 'idle'); await wait(map);
+  await wait(map);
   assert.deepEqual(sent.map(item => item.payload.chat), [hud.id, map.id]);
   ws.send(JSON.stringify({ type: 'viewing', id: map.id })); await pause(30);
   ws.terminate(); await pause(30);
-  await wait(map, 'idle'); await wait(map);
+  await wait(map);
   assert.equal(sent.length, 3, 'a closed socket no longer counts as watching');
   ws.terminate();
   const other = await socket(phone.cookie);
@@ -168,7 +160,8 @@ test('subscriptions are validated, kept one per device, dropped on 404/410 and n
   const logged = []; t.mock.method(console, 'error', message => logged.push(message));
   await wait(map);
   assert.equal(tablet.device.push, undefined); assert.ok(phone.device.push, 'another failure keeps the subscription');
-  assert.match(logged.join('\n'), /Phone notification to Pixel failed: 500/);
+  assert.match(logged.join('\n'), /Phone notification to Pixel failed: The push service answered 500/);
+  assert.match(logged.join('\n'), /Phone notification to Tablet failed: .*cancelled its notifications/, 'a dropped subscription is logged too');
   assert.equal((await request('/push', { subscription: null }, phone.cookie)).data.enabled, false);
   // Nothing is sent while mobile access is off.
   await request('/push', { subscription: subscription() }, phone.cookie);
@@ -181,4 +174,23 @@ test('two first requests create one VAPID key pair', async t => {
   const { gateway } = await fixture(t);
   const [first, second] = await Promise.all([gateway.push.keys(), gateway.push.keys()]);
   assert.equal(first.publicKey, second.publicKey);
+});
+
+test('the test button reaches only the asking phone and returns the push service error', async t => {
+  const { gateway, request, pair, sent } = await fixture(t), phone = await pair('Pixel'), tablet = await pair('Tablet');
+  const failed = await request('/push/test', {}, phone.cookie);
+  assert.equal(failed.status, 400); assert.match(failed.data.error, /Turn on notifications/);
+  await request('/push', { subscription: subscription() }, phone.cookie);
+  await request('/push', { subscription: subscription() }, tablet.cookie);
+  assert.deepEqual((await request('/push/test', {}, phone.cookie)).data, { sent: true });
+  assert.deepEqual(sent.map(item => [item.target.endpoint, item.payload.chat]), [[phone.device.push.endpoint, null]]);
+  assert.equal(sent[0].options.topic, undefined, 'a test notice has no chat topic');
+  gateway.push.send = async () => { throw Object.assign(new Error('Unauthorized'), { statusCode: 403, body: 'bad jwt' }); };
+  const refused = await request('/push/test', {}, phone.cookie);
+  assert.equal(refused.status, 502); assert.match(refused.data.error, /answered 403: bad jwt/);
+  assert.ok(phone.device.push, 'a refused request keeps the subscription');
+  gateway.push.send = async () => { throw Object.assign(new Error('Gone'), { statusCode: 410 }); };
+  const gone = await request('/push/test', {}, phone.cookie);
+  assert.equal(gone.status, 502); assert.match(gone.data.error, /cancelled its notifications/);
+  assert.equal(phone.device.push, undefined); assert.ok(tablet.device.push, 'the other phone keeps its subscription');
 });

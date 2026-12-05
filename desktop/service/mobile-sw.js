@@ -16,7 +16,7 @@ self.addEventListener('push', event => {
   let data = {};
   try { data = event.data?.json() || {}; } catch { /* An unreadable push still tells the person to look. */ }
   const chat = typeof data.chat === 'string' && /^[a-f0-9-]{36}$/i.test(data.chat) ? data.chat : null;
-  event.waitUntil(self.registration.showNotification(typeof data.title === 'string' && data.title ? data.title.slice(0, 80) : 'Mr. Mak', { body: typeof data.body === 'string' && data.body ? data.body.slice(0, 120) : 'A chat is waiting for you.', tag: chat ? `chat-${chat}` : 'mrmak', renotify: true, icon: '/assets/mak-mobile-192.png', data: { chat } }));
+  event.waitUntil(self.registration.showNotification(typeof data.title === 'string' && data.title ? data.title.slice(0, 80) : 'Mr. Mak', { body: typeof data.body === 'string' && data.body ? data.body.slice(0, 160) : 'A chat is waiting for you.', tag: chat ? `chat-${chat}` : 'mrmak', renotify: true, icon: '/assets/mak-mobile-192.png', data: { chat } }));
 });
 self.addEventListener('notificationclick', event => {
   event.notification.close();

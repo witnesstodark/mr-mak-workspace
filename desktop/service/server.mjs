@@ -34,6 +34,7 @@ import { applyChoice, liveStats, modelOptions, switchingModel } from './chat-mod
 import { rewindToMessage } from './message-edit.mjs';
 import { LocalReadAloud } from './local-read-aloud.mjs';
 import { Handoffs } from './handoff.mjs';
+import { OwnerAlerts } from './owner-alerts.mjs';
 import { chatCommands } from './chat-commands.mjs';
 import { isThemePreference } from './appearance.mjs';
 
@@ -106,6 +107,9 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
     return { closed: true, savedInHistory: true };
   };
   const handoffs = new Handoffs({ repo, sessions, transcripts, opened: id => focus(id), changed: (id, handoff) => broadcast('handoff', { id, handoff }) });
+  // Windows notifications and phone push come from here only.
+  const alerts = new OwnerAlerts({ sessions, handoff: id => handoffs.state(id), native, phones: () => mobile?.push, prompt: id => readPrompt(sessions, id) });
+  sessions.on('output', output => alerts.output(output.id));
   const attach = async (id, paths, coordinator = false) => {
     const session = sessions.get(id);
     const verified = await attachments.paths(paths);
@@ -188,7 +192,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
       send(ws, 'output', output);
     }
   });
-  sessions.on('notice', notice => { notices.push(notice); if (notices.length > 100) notices.shift(); broadcast('notice', { notice }); if (notice.kind === 'turn-completed' || notice.kind === 'exit') integrations.publish('completion', notice).catch(() => {}); });
+  sessions.on('notice', notice => { alerts.notice(notice).catch(error => console.error(`Notification failed: ${error.message}`)); notices.push(notice); if (notices.length > 100) notices.shift(); broadcast('notice', { notice }); if (notice.kind === 'turn-completed' || notice.kind === 'exit') integrations.publish('completion', notice).catch(() => {}); });
 
   const contentServer = http.createServer(async (request, response) => {
     try {
@@ -508,9 +512,14 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
   return {
     origin, contentOrigin: files.origin, token, sessions, coordinator, quick, workspace, cards, files, projects, knowledge, integrations, mobile,
     urls: { workspace: `${origin}/?desktop=1&surface=workspace&token=${token}`, chats: `${origin}/?desktop=1&surface=chats&token=${token}` },
-      nativeMessage: event => nativeSettings.receive(event),
+      nativeMessage: event => {
+        // A Windows notification the owner clicked: the shell shows Chats, the page opens the chat.
+        if (event.type === 'open-chat') { try { focus(event.id); } catch { /* The chat was closed meanwhile. */ } return; }
+        if (event.type === 'notify-failed') { console.error(`Windows notification failed: ${event.error}`); return; }
+        nativeSettings.receive(event);
+      },
       async close() {
-        if (closing) return; closing = true; mcp.close(); nativeSettings.close(); await files.writes.catch(() => {});
+        if (closing) return; closing = true; alerts.close(); mcp.close(); nativeSettings.close(); await files.writes.catch(() => {});
       watcher?.close(); clearTimeout(restoreTimer); coordinator.close(); clearTimeout(settingsTimer); await saveSettings(); await transcriptSave; await quick.saves; await workspace.writes;
       dictation.close(); await mobile.close();
       for (const ws of wss.clients) ws.terminate();

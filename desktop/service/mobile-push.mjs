@@ -16,17 +16,17 @@ function pushEndpoint(value) {
 }
 const base64url = (value, max) => typeof value === 'string' && value.length > 0 && value.length <= max && /^[A-Za-z0-9_-]+={0,2}$/.test(value);
 
-// Web Push to paired phones when a chat finishes its turn or starts waiting for the person. The
-// notification carries the chat's name and id only; its messages never leave
-// this computer. One subscription per paired device; the VAPID key pair lives in
-// mobile-access.json beside the device hashes and only its public half leaves it.
+// Web Push to paired phones; owner-alerts.mjs decides when (a finished turn, a
+// chat waiting or failing, a question or permission prompt during a turn). The
+// notification carries the chat's name, the reason and the chat id only; its
+// messages never leave this computer. One subscription per paired device; the
+// VAPID key pair lives in mobile-access.json beside the device hashes and only its
+// public half leaves it.
 export class MobilePush {
   constructor(gateway, send = (subscription, payload, options) => webpush.sendNotification(subscription, payload, options)) {
     Object.assign(this, { gateway, send });
-    this.waiting = new Map(); this.answered = new Map(); this.generating = null;
+    this.generating = null;
   }
-  // Chats already waiting or answered when the service starts were announced before.
-  watch(sessions) { for (const session of sessions) { this.waiting.set(session.id, session.activity === 'waiting'); this.answered.set(session.id, session.completionVersion || 0); } }
   async keys() {
     if (this.gateway.state.vapid) return this.gateway.state.vapid;
     // Two first requests at once must not create two key pairs.
@@ -57,19 +57,6 @@ export class MobilePush {
     await this.gateway.save();
     return this.muted();
   }
-  session(session) {
-    const waiting = session.activity === 'waiting', was = this.waiting.get(session.id);
-    const answers = session.completionVersion || 0, known = this.answered.get(session.id) ?? answers;
-    this.waiting.set(session.id, waiting); this.answered.set(session.id, answers);
-    // A finished answer also leaves the chat to the person. Marking a chat unread by
-    // hand keeps its completion version, so it notifies nobody.
-    const body = waiting && !was ? 'Waiting for you' : answers > known && session.unread ? 'Finished · your turn' : null;
-    if (!body || !this.gateway.active) return;
-    if (this.muted().includes(session.id)) return;
-    // Someone already has this chat open on a phone in front of them.
-    if (this.gateway.watching(session.id)) return;
-    this.notify(session, body).catch(error => console.error(`Phone notification failed: ${error.message}`));
-  }
   // The phones allowed to sign in now. A subscription left by an expired or idle
   // device is dropped instead of kept for a phone that can no longer open the chat.
   recipients() {
@@ -83,24 +70,43 @@ export class MobilePush {
     return { devices, dropped };
   }
   async notify(session, body = 'Waiting for you') {
+    if (!this.gateway.active) return;
+    if (this.muted().includes(session.id)) return;
+    // Someone already has this chat open on a phone in front of them.
+    if (this.gateway.watching?.(session.id)) return;
     const { devices, dropped } = this.recipients();
     let changed = dropped;
     // Web Push requires an https: or mailto: contact; the tailnet address identifies this app.
     if (devices.length && this.gateway.origin.startsWith('https://')) {
-      const { publicKey, privateKey } = await this.keys();
       const title = String(session.name || 'Mr. Mak').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 80) || 'Mr. Mak';
-      const payload = JSON.stringify({ title, body, chat: session.id });
-      // A newer notice for the same chat replaces one the push service still holds.
-      const options = { TTL: 3600, urgency: 'high', timeout: 15000, vapidDetails: { subject: this.gateway.origin, publicKey, privateKey }, ...(uuid(session.id) ? { topic: session.id.replaceAll('-', '') } : {}) };
-      await Promise.all(devices.map(async device => {
-        try { await this.send(device.push, payload, options); }
-        catch (error) {
-          // The browser dropped this subscription; the phone can turn notifications on again.
-          if ([404, 410].includes(error.statusCode)) { delete device.push; changed = true; }
-          else console.error(`Phone notification to ${device.name} failed: ${error.statusCode || error.message}`);
-        }
-      }));
+      const results = await Promise.all(devices.map(device => this.deliver(device, { title, body, chat: session.id }).catch(error => error)));
+      for (const [index, error] of results.entries()) {
+        if (!error) continue;
+        if (error.dropped) changed = true;
+        console.error(`Phone notification to ${devices[index].name} failed: ${error.message}`);
+      }
     }
     if (changed) await this.gateway.save();
+  }
+  // The phone's own check: the push service's answer comes back to it as an error.
+  async test(device) {
+    if (!device.push) fail('Turn on notifications on this phone first.');
+    try { await this.deliver(device, { title: 'Mr. Mak', body: 'Test notification: this phone will be told when a chat needs you.', chat: null }); }
+    catch (error) { if (error.dropped) await this.gateway.save(); throw error; }
+    return { sent: true };
+  }
+  async deliver(device, message) {
+    const { publicKey, privateKey } = await this.keys();
+    // A newer notice for the same chat replaces one the push service still holds.
+    const options = { TTL: 3600, urgency: 'high', timeout: 15000, vapidDetails: { subject: this.gateway.origin, publicKey, privateKey }, ...(uuid(message.chat) ? { topic: message.chat.replaceAll('-', '') } : {}) };
+    try { await this.send(device.push, JSON.stringify(message), options); }
+    catch (error) {
+      // The browser dropped this subscription; the phone can turn notifications on again.
+      if ([404, 410].includes(error.statusCode)) {
+        delete device.push;
+        throw Object.assign(new Error('This phone’s browser cancelled its notifications. Turn them on again.'), { status: 502, dropped: true });
+      }
+      throw Object.assign(new Error(error.statusCode ? `The push service answered ${error.statusCode}${error.body ? `: ${String(error.body).slice(0, 200)}` : ''}` : error.message), { status: 502 });
+    }
   }
 }
