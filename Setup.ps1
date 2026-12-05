@@ -60,30 +60,6 @@ try {
     $taskSetup = Get-ChildItem -LiteralPath $taskBundle -Filter ('*_' + $taskVersion + '_*-setup.exe') |
       Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $taskSetup) { throw ('No ' + $taskVersion + ' installer was found in ' + $taskBundle + '.') }
-    # The silent installer closes a running app without asking, and agents may
-    # still be working in it. Wait until the owner quits Mr. Mak and its service.
-    $taskInstallDirectories = @($InstallDirectory)
-    # Include custom installations already running, even if their service takes
-    # a moment to exit after the native window disappears. Never kill processes.
-    foreach ($taskProcess in @(Get-CimInstance Win32_Process -ErrorAction Stop)) {
-      if ((Test-MakAppProcess $taskProcess) -and $taskProcess.ExecutablePath) {
-        $taskInstallDirectories += Split-Path -Parent $taskProcess.ExecutablePath
-      }
-    }
-    $taskRunning = {
-      return @(Get-MakUpdateProcesses @(Get-CimInstance Win32_Process -ErrorAction Stop) $taskInstallDirectories).Count -gt 0
-    }
-    if (& $taskRunning) {
-      Write-Host 'Finish active agent tasks, then choose Quit from the Mr. Mak tray menu. Setup continues by itself.'
-      while (& $taskRunning) { Start-Sleep -Seconds 2 }
-    }
-    Write-Host ('Installing ' + $taskSetup.Name)
-    # NSIS requires /D to be last and unquoted, including paths with spaces.
-    $taskInstaller = Start-Process -FilePath $taskSetup.FullName -ArgumentList @('/S', ('/D=' + $InstallDirectory)) -WindowStyle Hidden -Wait -PassThru
-    if ($taskInstaller.ExitCode -ne 0) { throw ('The installer stopped with code ' + $taskInstaller.ExitCode + '. Run it from ' + $taskBundle + ' to see its message.') }
-    Write-Host 'Installed. Starting Mr. Mak.'
-    $taskApp = Join-Path $InstallDirectory 'mrmak-workspace.exe'
-    if (-not (Test-Path -LiteralPath $taskApp)) { throw ('The installed app was not found in ' + $InstallDirectory + '. Open the installer to inspect its destination.') }
-    Start-Process -FilePath $taskApp -ArgumentList @('--repo', ('"' + $taskRoot + '"')) -WorkingDirectory $taskRoot -WindowStyle Hidden
+    Install-MakBuild $taskSetup.FullName $InstallDirectory $taskRoot
   }
 } finally { Pop-Location }

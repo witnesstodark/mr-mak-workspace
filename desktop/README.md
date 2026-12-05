@@ -195,6 +195,28 @@ shows as changed only when its commit moves. Each
 call has a 15 s limit; a diff is cut at 1 MB, an untracked file is shown only up
 to 1 MB, and a size map stops at 40,000 files or 4 s and says it is partial.
 
+## Updates from the official repository
+
+`updates.mjs` updates a source install without touching the owner's work.
+Settings → Updates turns the automatic check on or off (`settings.updateCheck`,
+on by default); it fetches `upstream/main` (or `origin/main` without an
+`upstream` remote) a few minutes after start and every six hours, and only
+counts the new commits. **Update now** merges them into a copy of the local
+`main` in `.mrmak/update-worktree`, then runs `npm ci`, `npm test` and
+`npm run desktop:build` there. The checkout the owner works in, its branch and
+uncommitted files are never touched. A conflict aborts the merge, lists the files
+and offers **Open a chat to resolve**: an agent chat that resolves and commits the
+merge in the update worktree, which the next Update now builds as it is. A clean
+build fast-forwards `main` (with `update-ref` when no checkout has it, with
+`merge --ff-only` in a clean checkout that has it); a `main` open with uncommitted
+changes is left alone and Settings says how to move it later. On Windows,
+**Restart and install** starts `scripts/install-update.ps1` through WMI, outside
+the app's process tree: it asks the app to quit (`--quit`), waits up to five
+minutes, runs the installer silently and starts Mr. Mak on the repository again,
+sharing `Install-MakBuild` with `Setup.ps1 -Mode Update`. The log is
+`.mrmak/update.log`; its last line tells the restarted app whether the install
+finished. Elsewhere Settings shows the built installer to run by hand.
+
 ## Checks
 
 ```powershell
