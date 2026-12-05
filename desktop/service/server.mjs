@@ -36,6 +36,7 @@ import { LocalReadAloud } from './local-read-aloud.mjs';
 import { Handoffs } from './handoff.mjs';
 import { chatCommands } from './chat-commands.mjs';
 import { isThemePreference } from './appearance.mjs';
+import { Updates } from './updates.mjs';
 
 const listen = server => new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`)); });
 
@@ -93,6 +94,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
   const notices = [];
   const send = (ws, type, value) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type, ...value })); };
   const broadcast = (type, value) => { for (const ws of clients) send(ws, type, value); };
+  const updates = await new Updates({ repo, stateDir, settings: () => settings, sessions, changed: update => broadcast('update', { update }) }).init();
   const nativeSettings = new NativeSettings(native, value => broadcast('native-settings', value));
   const show = (window, extra = {}) => { native({ type: 'window', action: 'show', window }); broadcast('navigate', { window, ...extra }); };
   const focus = id => { sessions.get(id); selectedId = id; settings.selectedId = id; scheduleSettings(); show('chats', { sessionId: id }); return { selectedId: id }; };
@@ -322,6 +324,13 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
           const preview = await files.saveMarkdown(data); await integrations.publish('artifact', { kind: 'updated', path: preview.path, name: preview.name }); broadcast('workspace-changed', {});
           return json(response, 200, preview);
         }
+        if (method === 'GET' && url.pathname === '/api/updates') return json(response, 200, updates.view());
+        if (method === 'POST' && url.pathname === '/api/updates/check') return json(response, 200, await updates.check());
+        // Merging, testing and building take minutes; progress arrives as 'update' events.
+        if (method === 'POST' && url.pathname === '/api/updates/prepare') { if (updates.busy) throw Object.assign(new Error('An update step is already running.'), { status: 409 }); void updates.prepare().catch(() => {}); return json(response, 202, updates.view()); }
+        if (method === 'POST' && url.pathname === '/api/updates/install') return json(response, 200, await updates.install());
+        if (method === 'POST' && url.pathname === '/api/updates/show') { show('workspace', { panel: 'settings' }); return json(response, 200, { shown: true }); }
+        if (method === 'POST' && url.pathname === '/api/updates/resolve') { const session = await updates.resolveInChat(); focus(session.id); return json(response, 201, session); }
         if (method === 'POST' && url.pathname === '/api/settings') {
           if (inventory().some(item => item.id === data.defaultAgent)) settings.defaultAgent = data.defaultAgent;
           if (typeof data.defaultBypass === 'boolean') settings.defaultBypass = data.defaultBypass;
@@ -335,6 +344,9 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
           if (isThemePreference(data.workspaceTheme)) settings.workspaceTheme = data.workspaceTheme;
           if (isThemePreference(data.chatTheme)) settings.chatTheme = data.chatTheme;
           if (['medium', 'high'].includes(data.coordinatorEffort)) settings.coordinatorEffort = data.coordinatorEffort;
+          if (typeof data.updateCheck === 'boolean') { settings.updateCheck = data.updateCheck; updates.schedule(); }
+          // The local branch updates merge into and build from; it must exist.
+          if (typeof data.updateBranch === 'string') { const branch = data.updateBranch.trim(); if (!/^[w./-]+$/.test(branch) || !await updates.git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then(() => true, () => false)) throw Object.assign(new Error('Choose an existing local branch.'), { status: 400 }); settings.updateBranch = branch; }
           if (['cedar', 'marin'].includes(data.voiceName)) settings.voiceName = data.voiceName;
           if (data.groupColors && typeof data.groupColors === 'object' && !Array.isArray(data.groupColors)) settings.groupColors = Object.fromEntries(Object.entries(data.groupColors).filter(([name, value]) => name.length <= 60 && typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)).slice(0, 200).map(([name, value]) => [name, value.toLowerCase()]));
           if (Array.isArray(data.collapsedGroups)) settings.collapsedGroups = [...new Set(data.collapsedGroups.filter(item => typeof item === 'string' && item.length <= 60))].slice(0, 200);
@@ -506,12 +518,12 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
   try { watcher = watch(path.join(repo, 'workspace', 'workspace.json'), () => broadcast('workspace-changed', {})); watcher.on('error', () => {}); } catch { /* Registry may be created after first setup. */ }
   const restoreTimer = restoreSessions ? setTimeout(() => sessions.restore().catch(error => sessions.emit('service-error', error)), 100) : null;
   return {
-    origin, contentOrigin: files.origin, token, sessions, coordinator, quick, workspace, cards, files, projects, knowledge, integrations, mobile,
+    origin, contentOrigin: files.origin, token, sessions, updates, coordinator, quick, workspace, cards, files, projects, knowledge, integrations, mobile,
     urls: { workspace: `${origin}/?desktop=1&surface=workspace&token=${token}`, chats: `${origin}/?desktop=1&surface=chats&token=${token}` },
       nativeMessage: event => nativeSettings.receive(event),
       async close() {
         if (closing) return; closing = true; mcp.close(); nativeSettings.close(); await files.writes.catch(() => {});
-      watcher?.close(); clearTimeout(restoreTimer); coordinator.close(); clearTimeout(settingsTimer); await saveSettings(); await transcriptSave; await quick.saves; await workspace.writes;
+      watcher?.close(); clearTimeout(restoreTimer); updates.close(); coordinator.close(); clearTimeout(settingsTimer); await saveSettings(); await transcriptSave; await quick.saves; await workspace.writes;
       dictation.close(); await mobile.close();
       for (const ws of wss.clients) ws.terminate();
       wss.close(); await sessions.close();

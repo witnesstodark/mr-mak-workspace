@@ -20,6 +20,15 @@ it builds the current source, waits for you to quit Mr. Mak, installs the build
 silently and starts Mr. Mak again. See [getting started](getting-started.md).
 Update mode is Windows-only.
 
+A source install can also update from inside Mr. Mak: **Settings → Updates**.
+It checks the official repository by itself (you can turn that off) and tells you
+when there are new commits. **Update now** merges them into a copy of your `main`
+in `.mrmak/update-worktree`, runs the tests and builds the installer there, so your
+checkout, branch and uncommitted files stay as they are. When your changes
+conflict with the update, nothing changes and Settings offers a chat in which an
+agent resolves the conflict. **Restart and install** (Windows) quits Mr. Mak,
+installs the build and starts it again.
+
 ### macOS (source build)
 
 macOS has no installer or Update mode. Run these steps in Terminal, outside
