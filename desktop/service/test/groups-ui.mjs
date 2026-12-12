@@ -66,6 +66,10 @@ try {
   await tab('Animator').click({ button: 'right' });
   await page.locator('.tab-menu').waitFor();
   assert.deepEqual(await page.locator('.tab-menu [role=menuitem]').allTextContents(), ['Rename chat', 'Pin in History', 'Mark as unread', 'Dungeon', 'ThugLife', 'Show working folder', 'Clear terminal scrollback', 'Close tab · keep in History'], 'the tab menu keeps the chat settings and offers groups most recently active first');
+  await page.locator('.tab-menu [aria-label="Delete the ThugLife group"]').click();
+  assert.match(await page.locator('.tab-menu-confirm p').textContent(), /^Delete the ThugLife group from \d+ open tabs?/, 'each listed group can be deleted from the tab menu after a confirmation');
+  await page.locator('.tab-menu-confirm button', { hasText: 'Cancel' }).click();
+  assert.equal(await page.locator('.tab-menu [role=menuitem]', { hasText: 'ThugLife' }).count(), 1, 'cancelling keeps the group');
   await page.locator('.tab-menu [aria-label="Rose tab color"]').click();
   await page.locator('.chat-tab.has-color').filter({ hasText: 'Animator' }).waitFor();
   assert.equal(service.sessions.get('g-2').tabColor, '#dba3bb');

@@ -88,11 +88,39 @@ test('project grouping separates same-named folders, preserves closed chats and 
     assert.equal(app.sessions.get('History').tabOrder,4);
     assert.equal(app.sessions.projectGrouped(),true);
     await request(headers);
-    assert.deepEqual(app.sessions.active().map(x=>x.id),ids);
+    assert.deepEqual(app.sessions.active().map(x=>x.id),['Pinned','One','Two','Three'],'the second click puts the tabs back in place');
     assert.deepEqual(app.sessions.active().map(x=>x.group),[null,null,null,null]);
     assert.equal(app.sessions.get('History').group,'Archive');
     await request(headers);
     assert.deepEqual(app.sessions.active().map(x=>x.id),ids);
     assert.equal(app.sessions.get('One').group,first);assert.equal(app.sessions.get('Two').group,second);
   } finally {await app.close();}
+});
+
+test('grouping by project and back restores the owner\'s mixed groups and tab order, also after a restart', async () => {
+  const game = path.resolve('.cache/Game'), tools = path.resolve('.cache/Tools'), site = path.resolve('.cache/Site');
+  const repo = await fixture({}, [
+    tab('Game paused', game, 0, { group: 'Paused' }), tab('Tools paused', tools, 1, { group: 'Paused' }),
+    tab('Site', site, 2, { group: 'Apps' }), tab('Tools app', tools, 3, { group: 'Apps' }),
+    tab('Game main', game, 4), tab('Old', path.resolve('.cache/Old'), 5, { open: false, group: 'Archive' }),
+  ]);
+  let app = await service(repo);
+  const layout = () => app.sessions.active().map(x => [x.id, x.group]);
+  try {
+    const before = layout();
+    await app.sessions.toggleProjectGroups();
+    assert.equal(app.sessions.projectGrouped(), true);
+    assert.deepEqual(app.sessions.active().map(x => x.group), ['Game', 'Game', 'Tools', 'Tools', 'Site']);
+    await app.close(); app = await service(repo);
+    await app.sessions.toggleProjectGroups();
+    assert.deepEqual(layout(), before);
+    assert.equal(app.sessions.get('Old').group, 'Archive');
+    // A tab opened while grouped by project follows the restored ones, ungrouped.
+    await app.sessions.toggleProjectGroups();
+    const extra = app.sessions.make({ ...tab('New', site, 9), group: 'Site' });
+    app.sessions.items.set(extra.id, extra);
+    await app.sessions.toggleProjectGroups();
+    assert.deepEqual(layout().at(-1), ['New', null]);
+    assert.deepEqual(layout().slice(0, -1), before);
+  } finally { await app.close(); }
 });

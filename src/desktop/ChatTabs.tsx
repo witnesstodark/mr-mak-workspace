@@ -31,6 +31,7 @@ export default function ChatTabs({ items, selectedId, agents, groups, collapsed,
   const [draft, setDraft] = useState('')
   const [rename, setRename] = useState<string | null>(null)
   const [confirm, setConfirm] = useState(false)
+  const [dropping, setDropping] = useState<string | null>(null)
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null)
   const cancelEdit = useRef(false)
   function saveName() {
@@ -57,7 +58,7 @@ export default function ChatTabs({ items, selectedId, agents, groups, collapsed,
     return () => { window.removeEventListener('pointerdown', dismiss); window.removeEventListener('keydown', escape); window.removeEventListener('resize', dismiss) }
   }, [menu])
   const grouped = groupedChats(items, groupColors)
-  const openMenu = (event: React.MouseEvent, value: Menu) => { event.preventDefault(); event.stopPropagation(); setDraft(''); setRename(null); setConfirm(false); setMenu(value) }
+  const openMenu = (event: React.MouseEvent, value: Menu) => { event.preventDefault(); event.stopPropagation(); setDraft(''); setRename(null); setConfirm(false); setDropping(null); setMenu(value) }
   const patch = (id: string, data: object) => { setMenu(null); api(`/sessions/${id}`, data, 'PATCH').catch(reportError) }
   const ungroup = (group: TabGroup) => { setMenu(null); Promise.all(group.items.map(item => api(`/sessions/${item.id}`, { group: null }, 'PATCH'))).catch(reportError) }
   const renameGroup = (from: string, to: string) => { setMenu(null); setRename(null); if (to !== from) api('/groups/rename', { from, to }).catch(reportError) }
@@ -155,7 +156,15 @@ export default function ChatTabs({ items, selectedId, agents, groups, collapsed,
         <span>Tab color</span>
         <Swatches label="Tab color" value={menu.item.tabColor} onChange={value => patch(menu.item.id, { tabColor: value })} />
         <span>{menu.item.group ? 'Move to group' : 'Add to group'}</span>
-        {groups.filter(name => name !== menu.item.group).map(name => <button key={name} type="button" role="menuitem" onClick={() => patch(menu.item.id, { group: name })}>{name}</button>)}
+        {groups.filter(name => name !== menu.item.group).map(name => {
+          // Deleting from this list reaches unused groups too, open tabs and History alike.
+          if (dropping === name) {
+            const open = items.filter(item => item.group === name).length, history = historyCounts[name] || 0
+            const reach = [open && `${open} open ${open === 1 ? 'tab' : 'tabs'}`, history && `${history} ${history === 1 ? 'chat' : 'chats'} in History`].filter(Boolean).join(' and ')
+            return <div key={name} className="tab-menu-confirm"><p>Delete the {name} group{reach ? ` from ${reach}` : ''}. The chats stay where they are.</p><button type="button" className="danger" onClick={() => deleteGroup(name)}>Delete group</button><button type="button" onClick={() => setDropping(null)}>Cancel</button></div>
+          }
+          return <div key={name} className="tab-menu-group"><button type="button" role="menuitem" onClick={() => patch(menu.item.id, { group: name })}>{name}</button><button type="button" className="tab-menu-group-delete" aria-label={`Delete the ${name} group`} title="Delete group" onClick={() => setDropping(name)}><Icon name="close" size={11} /></button></div>
+        })}
         <form onSubmit={event => { event.preventDefault(); if (draft.trim()) patch(menu.item.id, { group: draft.trim() }) }}><input placeholder="New group…" aria-label="New group name" value={draft} maxLength={60} onChange={event => setDraft(event.target.value)} /><button type="submit" disabled={!draft.trim()}>Add</button></form>
         {menu.item.group && <button type="button" role="menuitem" onClick={() => patch(menu.item.id, { group: null })}>Remove from {menu.item.group}</button>}
         <hr />
