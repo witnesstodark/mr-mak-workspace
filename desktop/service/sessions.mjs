@@ -579,12 +579,27 @@ export class Sessions extends EventEmitter {
   }
   // The header's project button. Remember names even when every member is open;
   // persisting them separately from the visible group also survives a restart.
+  // Grouping keeps each open tab's group and place (`layoutBefore`), and the next
+  // click puts them back; tabs opened since then follow, ungrouped. Without a kept
+  // layout (a legacy project grouping) the click ungroups.
   async toggleProjectGroups() {
-    if (!this.projectGrouped()) return this.groupByProject();
-    for (const [tabOrder, { id }] of this.active().entries()) {
-      const item = this.items.get(id);
-      if (item.group || item.tabOrder !== tabOrder) { item.projectGroup = item.group; item.group = null; item.tabOrder = tabOrder; this.changed(item); }
+    if (!this.projectGrouped()) {
+      for (const item of this.items.values()) {
+        const layout = item.open ? { group: item.group || null, tabOrder: item.tabOrder } : undefined;
+        if (layout || item.layoutBefore) { item.layoutBefore = layout; this.changed(item); }
+      }
+      return this.groupByProject();
     }
+    const kept = item => this.items.get(item.id).layoutBefore;
+    const open = this.active().map((item, index) => ({ item: this.items.get(item.id), index }))
+      .sort((a, b) => (kept(a.item)?.tabOrder ?? Infinity) - (kept(b.item)?.tabOrder ?? Infinity) || a.index - b.index);
+    for (const [tabOrder, { item }] of open.entries()) {
+      const group = item.layoutBefore?.group || null;
+      item.projectGroup = item.group; item.group = group; item.tabOrder = tabOrder;
+      if (group) delete item.projectGroup;
+      this.changed(item);
+    }
+    for (const item of this.items.values()) delete item.layoutBefore;
     await this.persist();
     return { grouped: 0, groups: 0 };
   }
@@ -645,7 +660,10 @@ export class Sessions extends EventEmitter {
     if (!members.length) throw Object.assign(new Error('That group no longer exists.'), { status: 404 });
     if (name !== source) {
       for (const session of members) { session.group = name; this.changed(session); }
-      for (const session of this.items.values()) if (session.projectGroup === source) { session.projectGroup = name; this.changed(session); }
+      for (const session of this.items.values()) {
+        if (session.projectGroup === source) { session.projectGroup = name; this.changed(session); }
+        if (session.layoutBefore?.group === source) { session.layoutBefore.group = name; this.changed(session); }
+      }
       await this.persist();
     }
     return this.active();
@@ -658,6 +676,7 @@ export class Sessions extends EventEmitter {
     if (!label) throw new Error('Name the group.');
     const members = [...this.items.values()].filter(item => item.group === label || item.projectGroup === label);
     for (const session of members) { if (session.group === label) session.group = null; delete session.projectGroup; this.changed(session); }
+    for (const session of this.items.values()) if (session.layoutBefore?.group === label) { session.layoutBefore.group = null; this.changed(session); }
     if (members.length) await this.persist();
     return { removed: members.length, history: members.filter(item => !item.open).length };
   }
@@ -775,7 +794,7 @@ export class Sessions extends EventEmitter {
   async persist() {
     this.saveChain = this.saveChain.catch(() => {}).then(async () => {
       this.dirty = false;
-      const list = this.list().map(item => ({ ...item, projectGroup: this.items.get(item.id).projectGroup || undefined }));
+      const list = this.list().map(item => ({ ...item, projectGroup: this.items.get(item.id).projectGroup || undefined, layoutBefore: this.items.get(item.id).layoutBefore || undefined }));
       await saveJson(path.join(this.stateDir, 'sessions.json'), list);
       // A second durable copy, written after the main file, for recovery.
       const text = JSON.stringify(list);
