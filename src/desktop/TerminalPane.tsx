@@ -163,9 +163,12 @@ export default function TerminalPane({ id, agent, fontSize, appearance, optionMe
       }
     })
     const input = terminal.onData(data => {
-      // Terminal protocol replies intentionally contain ASCII control characters.
+      // Terminal protocol replies intentionally contain ASCII control characters. The
+      // service's own terminal already answered them, so this copy would reach the CLI
+      // as typed text. That covers mode reports (DECRQM, `CSI ? 2004 ; 1 $ y`), which
+      // Codex 0.177 asks for at start, alone or several in one chunk.
       // eslint-disable-next-line no-control-regex
-      const deviceReply = /^\x1b\[[?>0-9;]*[RcnIO]$/.test(data) || /^\x1b\][\s\S]*(?:\x07|\x1b\\)$/.test(data)
+      const deviceReply = /^(?:\x1b\[[?>0-9;]*[RcnIO]|\x1b\[\??[0-9;]*\$y|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))+$/.test(data)
       if (ready && !deviceReply) sendEvent({ type: 'input', id, data })
     })
     // Dictation and automation tools can send a shortcut without a scan code. It then has no
