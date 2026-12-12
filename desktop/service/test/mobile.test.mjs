@@ -200,9 +200,12 @@ test('retries and parallel requests write one prompt; changed payload cannot reu
 test('uncertain terminal delivery is retained and never automatically repeated', async t => {
   const { request, pair, id, writes, session } = await fixture(t), device = await pair();
   const original = session.process, data = { requestId: randomUUID(), text: 'Do this once' };
-  const pending = request(`/sessions/${id}/send`, data, device.cookie);
-  const timer = setTimeout(() => { session.process = {}; }, 100);
-  const first = await pending; clearTimeout(timer);
+  // The terminal changes right after the paste, while delivery waits to press Enter.
+  // Swapping it on the write itself, not on a timer, keeps this independent of how
+  // long the receipt takes to save on a loaded machine.
+  const push = writes.push.bind(writes);
+  writes.push = value => { const count = push(value); if (count === 1) session.process = {}; return count; };
+  const first = await request(`/sessions/${id}/send`, data, device.cookie);
   assert.equal(first.data.status, 'uncertain'); assert.equal(writes.length, 1);
   session.process = original;
   assert.equal((await request(`/sessions/${id}/send`, data, device.cookie)).data.status, 'uncertain');
