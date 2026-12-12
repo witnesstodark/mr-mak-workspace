@@ -122,7 +122,7 @@ test('Login Enter does not invent a conversation, while missing known history ne
   try {
     await sessions.resume(item.id); assert.equal(launches, 1);
     item.hasConversation = true;
-    await assert.rejects(sessions.resume(item.id), /native conversation could not be located/);
+    await assert.rejects(sessions.resume(item.id), /no saved conversation to resume/);
     assert.equal(launches, 1);
   } finally { await sessions.close(); }
 });

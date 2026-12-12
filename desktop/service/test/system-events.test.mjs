@@ -67,3 +67,14 @@ test('Codex 0.163 transcripts read completed message items and hide injected ins
   // A Codex chat imported from Claude Code keeps its paste tags.
   assert.equal(transcriptMessages([{ type: 'event_msg', payload: { type: 'user_message', message: '<pasted_content id="ab12">\nHello\n</pasted_content id="ab12">' } }], 'codex')[0].text, 'Hello');
 });
+
+test('Codex 0.177 instructions without a folder in the heading stay hidden while the first turn starts', () => {
+  const injected = '# AGENTS.md instructions\n\n<INSTRUCTIONS>\n# Preferências gerais\n</INSTRUCTIONS>\n<environment_context>\n<cwd>E:\\Game</cwd>\n</environment_context>';
+  assert.equal(systemEvent(injected), 'skip');
+  assert.equal(systemEvent('# AGENTS.md instructions for E:\\Game\n\n<INSTRUCTIONS>x</INSTRUCTIONS>'), 'skip');
+  assert.equal(systemEvent('# AGENTS.md instructions are wrong, fix them'), null);
+  // Before Codex completes the first UserMessage item only the raw response items exist.
+  const message = (role, text) => ({ type: 'response_item', payload: { type: 'message', role, content: [{ type: role === 'assistant' ? 'output_text' : 'input_text', text }] } });
+  const records = [message('developer', 'You are Codex.'), message('user', injected), message('user', 'Como seguimos?')];
+  assert.deepEqual(transcriptMessages(records, 'codex').map(item => [item.role, item.text]), [['user', 'Como seguimos?']]);
+});

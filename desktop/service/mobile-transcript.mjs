@@ -69,8 +69,9 @@ function findings(result) {
 // message the person wrote, 'skip' for CLI bookkeeping, or a compact event.
 export function systemEvent(text, origin) {
   const value = text.trim();
-  // Codex sends project instructions and its environment as user turns.
-  if (/^(?:<local-command-caveat>|# AGENTS\.md instructions for |<environment_context>|<user_instructions>|<external_codex_apps_open_page>|<ADDITIONAL_METADATA>|<USER_SETTINGS_CHANGE>)/.test(value)) return 'skip';
+  // Codex sends project instructions and its environment as user turns. Codex 0.177
+  // dropped the " for <folder>" from the instructions heading.
+  if (/^(?:<local-command-caveat>|# AGENTS\.md instructions(?: for |\s*\n)|<environment_context>|<user_instructions>|<external_codex_apps_open_page>|<ADDITIONAL_METADATA>|<USER_SETTINGS_CHANGE>)/.test(value)) return 'skip';
   if (/^<task-notification>/.test(value)) {
     // The result is the agent's Markdown and may contain code such as List<int>; only the event line is plain text.
     const result = tagValue(value, 'result'), parsed = findings(result), status = tagValue(value, 'status');
