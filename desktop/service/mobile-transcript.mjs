@@ -35,6 +35,10 @@ export function transcriptActivity(records, agent) {
   return [...tools.values()].slice(-8);
 }
 
+// Claude Code shows some thinking blocks as narration ("· summary" in the terminal):
+// text the person reads. Only the block's signature says which kind it is.
+const narration = part => part?.type === 'thinking' && !!String(part.thinking || '').trim() && /narration/.test(Buffer.from(String(part.signature || '').slice(0, 48), 'base64').toString('latin1'));
+const claudeText = content => Array.isArray(content) ? content.filter(part => part?.type === 'text' || narration(part)).map(part => (part.type === 'text' ? part.text || '' : part.thinking).trim()).filter(Boolean).join('\n\n') : textParts(content);
 const textParts = content => typeof content === 'string' ? content : Array.isArray(content) ? content.filter(part => ['text', 'input_text', 'output_text'].includes(part?.type)).map(part => part.text || '').join('\n') : '';
 
 // Claude Code records a bracketed paste, which is how Mr. Mak delivers phone and
@@ -155,8 +159,11 @@ export function transcriptMessages(records, agent, limit = 100) {
     } else if (agent === 'codex' && !hasCodexEvents && item.type === 'response_item' && item.payload?.type === 'message') {
       role = item.payload.role; content = item.payload.content; text = textParts(content);
     } else if (agent === 'claude' && !item.isSidechain && !item.isMeta && ['user', 'assistant'].includes(item.type)) {
-      role = item.type; content = item.message?.content; text = textParts(content);
+      role = item.type; content = item.message?.content; text = item.type === 'assistant' ? claudeText(content) : textParts(content);
       if (Array.isArray(content) && content.some(part => part.type === 'tool_result')) role = 'assistant';
+    } else if (agent === 'claude' && !item.isSidechain && item.type === 'attachment' && item.attachment?.type === 'queued_command' && item.attachment.commandMode === 'prompt') {
+      // A message sent while Claude Code was working reaches the running turn as a queued command.
+      role = 'user'; text = item.attachment.prompt;
     } else if (agent === 'antigravity') {
       if (item.type === 'USER_INPUT') {
         role = 'user';
@@ -190,7 +197,7 @@ export function transcriptMessages(records, agent, limit = 100) {
     text = typeof text === 'string' ? text : '';
     // Codex chats imported from Claude Code keep its paste tags too.
     if (role === 'user') text = unwrapPastes(text);
-    const event = role !== 'user' ? null : item.isCompactSummary ? compactSummary(text) : systemEvent(text, item.origin);
+    const event = role !== 'user' ? null : item.isCompactSummary ? compactSummary(text) : systemEvent(text, item.origin || item.attachment?.origin);
     if (event === 'skip') continue;
     if (event) { role = 'system'; text = event.title; content = undefined; imageRefs = []; }
     imageRefs = [...new Set([...imageRefs, ...imageReferences(content, text || '')])].slice(0, 12);

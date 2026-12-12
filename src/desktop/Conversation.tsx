@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import { chatMarkdown, chatMarkdownPlugins } from '../lib/chat-markdown'
 import { api, pickFiles, reportError, speakDesktopText, transcribeDesktopAudio, uploadImage } from './client'
 import type { ChatSession, SystemEventsMode } from './types'
 import SystemEvent, { type SystemEventData } from '../mobile/SystemEvent'
@@ -46,7 +46,7 @@ function MessageLink({ href, sessionId, children }: { href?: string; sessionId: 
 // Draft edits and transcript polls must not parse every old Markdown message
 // again. Primitive props stay equal when the API returns new message objects.
 const MessageMarkdown = memo(function MessageMarkdown({ text, role, sessionId }: { text: string; role: Message['role']; sessionId: string }) {
-  return <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={keepUrl} components={{ img: () => null, a: ({ href, children }) => <MessageLink href={href} sessionId={sessionId}>{children}</MessageLink> }}>{role === 'user' ? visibleUserMessage(text) : text}</ReactMarkdown>
+  return <ReactMarkdown remarkPlugins={chatMarkdownPlugins} urlTransform={keepUrl} components={{ img: () => null, a: ({ href, children }) => <MessageLink href={href} sessionId={sessionId}>{children}</MessageLink> }}>{chatMarkdown(role === 'user' ? visibleUserMessage(text) : text)}</ReactMarkdown>
 })
 
 function CopyButton({ text }: { text: string }) {
