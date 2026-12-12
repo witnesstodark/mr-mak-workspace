@@ -176,6 +176,20 @@ test('Antigravity 1.4 /model list and /effort slider read as choices, below its 
   assert.deepEqual(writes, ['\x1b[D', '\x1b[D', '\r']);
 });
 
+test('Antigravity 1.5 command echoes and "/" completions are not pickers', () => {
+  const rule = '─'.repeat(120), status = `${' '.repeat(91)}auto · Gemini 4 Neon · medium`;
+  const history = ['> /model', '  ⎿  Exited /model command', '> /effort', '  ⎿  Effort set to medium', ' ┃ esc to dismiss'];
+  // A ↑/↓ under the composer used to turn the echoed commands into a menu.
+  assert.equal(terminalPrompt([...history, rule, '>', rule, '  ↑/↓ history', status].join('\n')), null);
+  assert.equal(terminalPrompt([...history, rule, '> /eff', rule, '> /effort                         Set the reasoning effort',
+    '  /effect-pipeline                Use when unlocks are hard-coded tech ids', '  /feature-handoff                Use when handing a feature', '   ↓ 2 more',
+    '  ↑/↓ Navigate · enter Select · tab Complete', `esc to cancel${status.slice(13)}`].join('\n')), null);
+  const model = terminalPrompt([...history, rule, '>', rule, 'Switch Model', '  Search:  ', '          ────────────────────',
+    '> Gemini 4 Neon         (current)', '  Gemini 4 Argon', '  Claude Opus 5.5', '  Effort  ◂      ●━━━━━━━━━━◉──────────○──────────○      ▸',
+    '                low      medium      high       xhigh   ', 'Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back', status].join('\n'));
+  assert.deepEqual([model.question, model.options.length, model.selected], ['Switch Model', 3, 0]);
+});
+
 test("Codex's /model menu shows only its title, not the banner above it", () => {
   const prompt = terminalPrompt(['  >_ OpenAI Codex (v0.164.0)', '     E:\MrMak\Mak', '', '  Select Reasoning Level for GPT-6.1-Sol', '', '',
     '  1. Low (default)    Fast responses', '› 2. High (current)   Greater reasoning depth', '', '  enter default · s session · esc back'].join('\n'));

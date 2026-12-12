@@ -54,24 +54,29 @@ function scalePrompt(raw, lines, end) {
 }
 
 // Antigravity's /model: unnumbered options under a title, the current one marked
-// with ">", then a ↑/↓ hint.
+// with ">", then a ↑/↓ hint, all below the composer box. Sent commands echo above
+// that box with the same ">" ("> /effort", "  ⎿  Effort set to medium"), and the
+// "/" completions open right under it with no title: neither is a picker.
 const ITEM = /^(?:(>)|\s)\s(\S.*)$/;
+// Antigravity 1.5 draws its effort slider right under the last model.
+const item = line => /◂.*▸/.test(line || '') ? null : ITEM.exec(line || '');
 function listPrompt(raw, lines, end) {
   const hint = hintAt(lines, end, /↑\/↓/);
   if (hint < 0) return null;
   let last = hint - 1;
   for (; last >= Math.max(0, hint - 20); last--) {
-    if (!ITEM.exec(raw[last]) || !ITEM.exec(raw[last - 1] || '')) continue;
+    if (!item(raw[last]) || !item(raw[last - 1])) continue;
     let start = last;
-    while (start > 0 && ITEM.exec(raw[start - 1])) start--;
-    const items = raw.slice(start, last + 1).map(line => ITEM.exec(line));
+    while (start > 0 && item(raw[start - 1])) start--;
+    const items = raw.slice(start, last + 1).map(item);
     // Numbered menus are read below, with their own checks.
-    if (items.filter(item => item[1]).length !== 1 || items.some(item => OPTION.test(item[2]))) { last = start; continue; }
+    if (items.filter(entry => entry[1]).length !== 1 || items.some(entry => OPTION.test(entry[2]))) { last = start; continue; }
     let title = start - 1;
     while (title >= Math.max(0, start - 8) && !/^\S/.test(raw[title])) title--;
-    const question = title >= 0 && /^\S/.test(raw[title]) && !edge(lines[title]) ? lines[title] : 'The agent is asking you to choose.';
-    const options = items.map(item => item[2].trim());
-    return { id: prove([question, options]), kind: 'single', question, detail: [], options, selected: items.findIndex(item => item[1]) };
+    if (title < 0 || !/^\S/.test(raw[title]) || edge(lines[title]) || ITEM.test(raw[title])) return null;
+    if (lines.slice(last + 1, hint).some(line => line && edge(line))) return null;
+    const question = lines[title], options = items.map(entry => entry[2].trim());
+    return { id: prove([question, options]), kind: 'single', question, detail: [], options, selected: items.findIndex(entry => entry[1]) };
   }
   return null;
 }
