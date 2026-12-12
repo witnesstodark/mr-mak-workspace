@@ -14,7 +14,7 @@ export interface ChatSession {
   attention: boolean; cols: number; rows: number; exitCode?: number | null
   activity: 'idle' | 'working' | 'waiting'; unread: boolean; completionVersion: number
   tabOrder: number; tabColor: string | null; group: string | null
-  open: boolean; pinned: boolean; updatedAt: string; preview?: string; hasConversation?: boolean; restoreError?: string | null
+  open: boolean; pinned: boolean; updatedAt: string; preview?: string; hasConversation?: boolean; restoreError?: string | null; lostConversation?: boolean
   handoffSnooze?: { never?: boolean; until?: string } | null
   contextUsage?: ContextUsage
 }
