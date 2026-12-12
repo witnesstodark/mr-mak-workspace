@@ -120,7 +120,7 @@ the footer then reads the transcript's model and the confirmed choice.
 ## Local microphone dictation
 
 Desktop chats, the Mak composer and paired mobile chats support free local Whisper
-dictation. Follow [setup and review behavior](../docs/mobile-access.md#voice-input).
+or [Handy](../docs/mobile-access.md#voice-input) dictation. Follow [setup and review behavior](../docs/mobile-access.md#voice-input).
 The local engine is the default. Choose Free/Paid/Off in the top-right phone
 button (**Phone settings**) or **Settings → Speech-to-text**. The choice is saved
 and shared with paired phones. Paid providers require an API key on the computer.

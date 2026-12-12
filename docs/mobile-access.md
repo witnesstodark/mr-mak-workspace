@@ -156,11 +156,19 @@ Test names and mixed-language phrases on your own microphone before relying on
 it. Optional `MRMAK_WHISPER_PYTHON` and `MRMAK_WHISPER_MODEL` point to an existing
 Python executable and downloaded model directory.
 
+**Handy · Free** uses [Handy](https://handy.computer) (MIT, offline) instead of
+Python. Install it (`winget install cjpais.Handy` on Windows) and download a model
+in Handy's own window; Mr. Mak uses the model selected there, or the first
+downloaded one. Each recording is converted in the browser to 16 kHz mono WAV and
+run through `handy --transcribe-file`, which works whether or not Handy is open.
+Language and accelerator follow Handy's settings. Parakeet V3 is a multilingual
+model with Portuguese. `MRMAK_HANDY` points to a `handy` executable elsewhere.
+
 To switch between Free and Paid, open the **phone icon at the top right**.
 On desktop this opens **Phone settings**, combining pairing, devices and
 speech-to-text. On mobile it opens the same provider choice alongside install
 and disconnect controls. Desktop **Settings → Speech-to-text** also has it.
-Choose **Local Whisper · Free**, **OpenAI · Paid**, **OpenRouter · Paid**, or **Off**.
+Choose **Local Whisper · Free**, **Handy · Free**, **OpenAI · Paid**, **OpenRouter · Paid**, or **Off**.
 The saved choice is shared by desktop and all paired phones, updates immediately,
 and applies to the next transcription. An in-progress request finishes using
 its existing provider. Missing setup or API keys are shown beside the choice;

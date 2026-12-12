@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon } from '../desktop/Icons'
 import { transcribeMobileAudio, type DictationInfo } from './client'
 import { onDoubleCtrl } from './double-ctrl'
+import { wav16k } from './wav'
 import { deleteVoiceDraft, readVoiceDraft, saveVoiceDraft, type VoiceDraft } from './voice-drafts'
 
 type Phase = 'idle' | 'permission' | 'recording' | 'transcribing' | 'saved'
@@ -50,7 +51,9 @@ export default function VoiceInput({ id, connected, disabled, config, hotkey = f
     setPhase('transcribing'); setError(''); busyHandler.current(true)
     const abort = new AbortController(); controller.current = abort
     try {
-      const result = await transcriber(saved, abort.signal)
+      // The saved recording keeps its format; Handy gets a 16 kHz WAV copy of it.
+      const upload = config?.provider === 'handy' && saved.audio.type !== 'audio/wav' ? { ...saved, audio: await wav16k(saved.audio).catch(() => { throw new Error('This recording could not be converted for Handy. Your recording is saved; try again.') }) } : saved
+      const result = await transcriber(upload, abort.signal)
       if (!alive.current || request !== serial.current) return
       // The parent persists the text before removing the recoverable recording.
       await textHandler.current(result.text, saved.id)
@@ -64,7 +67,7 @@ export default function VoiceInput({ id, connected, disabled, config, hotkey = f
   }
   async function start() {
     if (disabled || !connected || !recovered || phase !== 'idle') return
-    if (!config?.available) { setError(config?.provider === 'off' ? 'Dictation is off. Choose a provider in Phone settings or desktop Settings.' : config?.provider === 'openai' || config?.provider === 'openrouter' ? 'The selected paid provider needs an API key on your computer. Choose Local Whisper for free dictation.' : 'Set up local Whisper on your computer to enable free voice input.'); return }
+    if (!config?.available) { setError(config?.provider === 'off' ? 'Dictation is off. Choose a provider in Phone settings or desktop Settings.' : config?.provider === 'openai' || config?.provider === 'openrouter' ? 'The selected paid provider needs an API key on your computer. Choose Local Whisper for free dictation.' : config?.provider === 'handy' ? 'Install Handy on your computer and download a model in it to enable free voice input.' : 'Set up local Whisper on your computer to enable free voice input.'); return }
     if (!supported) { setError('Microphone recording is unavailable in this browser. Open the HTTPS page in Chrome or Safari, or use your keyboard microphone.'); return }
     setPhase('permission'); setError(''); busyHandler.current(true); discard.current = false
     const request = ++serial.current
@@ -128,7 +131,7 @@ export default function VoiceInput({ id, connected, disabled, config, hotkey = f
       <span>{phase === 'permission' ? 'Allow microphone access…' : phase === 'recording' ? `Recording ${clock} · tap Stop when finished` : phase === 'transcribing' ? 'Transcribing… Your message will stay a draft.' : `Saved recording · ${clock}`}</span>
       {phase === 'recording' && <button type="button" onClick={() => stop(true)}>Cancel recording</button>}
       {phase === 'saved' && <div><button type="button" disabled={!connected || disabled} onClick={() => recording && void transcribe(recording)}>Transcribe recording</button><button type="button" onClick={download}>Download audio</button><button type="button" onClick={() => void remove()}>Discard recording</button></div>}
-      {phase === 'recording' && <small>Up to {config?.maxSeconds || 120} seconds. Transcription uses {config?.provider === 'local' ? 'local Whisper on your computer; no API credit' : config?.provider === 'openrouter' ? 'OpenRouter API credit' : 'OpenAI API credit'}.</small>}
+      {phase === 'recording' && <small>Up to {config?.maxSeconds || 120} seconds. Transcription uses {config?.provider === 'local' ? 'local Whisper on your computer; no API credit' : config?.provider === 'handy' ? 'Handy on your computer; no API credit' : config?.provider === 'openrouter' ? 'OpenRouter API credit' : 'OpenAI API credit'}.</small>}
     </div>}
     {error && <div className="mobile-voice-error" role="alert">{error}<button type="button" aria-label="Dismiss voice input error" onClick={() => setError('')}><Icon name="close" size={14} /></button></div>}
   </div>
