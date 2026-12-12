@@ -97,12 +97,14 @@ try {
   });
   assert.equal(await page.evaluate(() => window.modelStats.triangles), 12, 'The fixture was loaded as real geometry');
   const frame = () => page.evaluate(() => window.viewer.renderer.info.render.frame);
+  // Orbit damping ends after a number of frames, not a time: on a software-rendered
+  // CI runner at a few frames per second that can take well over 15 seconds.
   const settle = async () => {
     await expect.poll(() => page.evaluate(async () => {
       const before = window.viewer.renderer.info.render.frame;
       await window.animationFrames(10);
       return window.viewer.renderer.info.render.frame - before;
-    }), { timeout: 15000 }).toBe(0);
+    }), { timeout: 60000 }).toBe(0);
   };
   const canvas = page.locator('#gpu-test-viewer canvas');
   await settle();
