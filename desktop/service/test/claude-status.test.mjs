@@ -141,7 +141,7 @@ test('a switch confirmation a PreModelSwitch hook asks for stays with the person
   // An open question blocks a new change until it is answered.
   await assert.rejects(applyChoice(fake.sessions, state, 'chat', { effort: 'low' }), /Answer the question/);
   await assert.rejects(applyChoice(fake.sessions, state, 'chat', { model: '--bad' }), /listed models/);
-  await assert.rejects(applyChoice({ ...fake.sessions, get: () => ({ ...session, agent: 'codex' }) }, state, 'chat', { effort: 'low' }), /own terminal picker/);
+  await assert.rejects(applyChoice({ ...fake.sessions, get: () => ({ ...session, agent: 'antigravity' }) }, state, 'chat', { effort: 'low' }), /own terminal picker/);
 });
 
 test('a second change sent while the first is starting is refused, not pasted beside it', async () => {
@@ -210,4 +210,37 @@ test('a confirmed model with an unconfirmed effort keeps only the model', async 
   assert.equal(session.model, 'claude-sonnet-5-5');
   assert.equal(session.effort, 'xhigh');
   assert.deepEqual(await rememberedChoice(state, cwd, 'claude'), { model: 'claude-sonnet-5-5', effort: undefined });
+});
+
+test('a Codex chat changes its effort with /model --reasoning and keeps it until its next turn ends', async () => {
+  const state = await temp('chat-models-codex-');
+  const cwd = await temp('chat-models-codex-project-');
+  const { session, fake } = fakeChat({ cwd, onInput: (chat, text) => {
+    const level = /--reasoning=(\w+)/.exec(text)[1];
+    chat.screen += level === 'banana'
+      ? `\n■ Reasoning level '${level}' is unavailable for gpt-6.3-astra. Available: low, medium, high.\n`
+      : `\n• Model changed to gpt-6.3-astra ${level} for this session only\n`;
+  } });
+  Object.assign(session, { agent: 'codex', completionVersion: 4 });
+  fake.screen = '• Model changed to gpt-6.3-astra low for this session only\n› Ask Codex to do anything\n';
+  await assert.rejects(applyChoice(fake.sessions, state, 'chat', { model: 'gpt-6.3-astra' }), /own \/model picker/);
+  // An earlier confirmation of the same level on screen is not taken as this one.
+  const result = await applyChoice(fake.sessions, state, 'chat', { effort: 'low' }, { timeout: 3000 });
+  assert.deepEqual(fake.typed, ['/model --reasoning=low']);
+  assert.equal(result.applied, true);
+  assert.equal(session.effort, 'low');
+  assert.deepEqual(await rememberedChoice(state, cwd, 'codex'), { model: undefined, effort: 'low' });
+  const read = { supported: true, model: 'gpt-6.3-astra', effort: 'high', usage: null };
+  assert.equal((await liveStats(session, read, state)).effort, 'low');
+  session.completionVersion++;
+  assert.equal((await liveStats(session, read, state)).effort, 'high', 'after the next turn the transcript reports the effort');
+  const refused = await applyChoice(fake.sessions, state, 'chat', { effort: 'banana' }).catch(error => error);
+  assert.match(refused.message, /listed effort levels/);
+  // A level the CLI refuses is reported with its own line, and the chat keeps its effort.
+  const realRefusal = fakeChat({ cwd, onInput: chat => { chat.screen += `\n■ Reasoning level 'max' is unavailable for gpt-6-luna. Available: low, medium, high.\n`; } });
+  Object.assign(realRefusal.session, { agent: 'codex', effort: 'medium' });
+  const failed = await applyChoice(realRefusal.fake.sessions, state, 'chat', { effort: 'max' }, { timeout: 3000 });
+  assert.equal(failed.applied, false);
+  assert.match(failed.note, /^Codex did not change the effort: Reasoning level 'max' is unavailable/);
+  assert.equal(realRefusal.session.effort, 'medium');
 });
