@@ -108,8 +108,17 @@ the previous model or effort:
 nothing is saved, `/effort` is not sent after an unconfirmed `/model`, and the
 answer is `applied: false` with a `note` the menu shows. Confirmed parts are kept
 on the chat (`--model`/`--effort` on resume) and per project in
-`<state>/chat-models.json` for new chats there. Other CLIs change models only in
-their own picker, which the menu opens in Terminal.
+`<state>/chat-models.json` for new chats there.
+
+A Codex chat's menu changes only the effort; its model stays in Codex's own
+`/model` picker. The levels are each model's own from Codex's model list
+(`models_cache.json` in `CODEX_HOME`, `codex-models.mjs`), so gpt-6.3-astra's
+`ultra` and `persistent` show next to `low` to `max`. The service pastes
+`/model --reasoning=<level>` and keeps the level only once Codex prints "Model
+changed to <model> <level> for this session only"; "Reasoning level '…' is
+unavailable" or no confirmation keeps the previous one. The chip shows the
+chosen level until the chat's next turn reports its own. Other CLIs change
+models only in their own picker, which the menu opens in Terminal.
 
 To show a `/model` or `/effort` typed in the terminal too, each Claude chat starts
 with `--settings <state>/claude-status/<chat>.settings.json`, whose status line

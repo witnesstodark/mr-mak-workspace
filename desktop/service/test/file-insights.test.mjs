@@ -49,13 +49,16 @@ test('reads Git state and diffs without running repository hooks or changing the
     assert.deepEqual(await readFile(path.join(repo, '.git/index')), index);
     // A diff past Git's 2 MB buffer comes back cut, not empty.
     const lines = letter => Array.from({ length: 50000 }, (_, at) => `${at} ${letter.repeat(40)}`).join('\n');
+    // The test's own commits below must not run the fsmonitor command: on Windows the
+    // node it starts can still hold the folder when it is removed (EBUSY).
+    git('config', '--unset', 'core.fsmonitor');
     await rm(path.join(repo, '.gitattributes'));
     await writeFile(path.join(repo, 'big.txt'), lines('x')); git('add', 'big.txt'); git('commit', '-qm', 'big');
     await writeFile(path.join(repo, 'big.txt'), lines('y'));
     const big = await insights.diff(path.join(repo, 'big.txt'));
     assert.equal(big.truncated, true);
     assert.equal(big.text.length, 1024 * 1024);
-  } finally { await rm(repo, { recursive: true, force: true }); }
+  } finally { await rm(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 });
 
 test('maps folder sizes within limits', async () => {

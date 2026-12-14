@@ -97,7 +97,7 @@ export default function ModelMenu({ session, model, modelName, effort, running, 
       // Only the parts Claude Code confirmed replace what the chip shows.
       const confirmed = { ...(result.model && { model: result.model }), ...(result.effort && { effort: result.effort }) }
       if (confirmed.model || confirmed.effort) setApplied(value => ({ ...value, ...confirmed }))
-      if (!result.applied) setError(result.note || 'Claude Code did not confirm this change, so the previous setting is kept.')
+      if (!result.applied) setError(result.note || 'The CLI did not confirm this change, so the previous setting is kept.')
       refreshChatStats(session.id)
     } catch (err) { setError(err instanceof Error ? err.message : String(err)) }
     finally { setBusy(null) }
@@ -111,6 +111,17 @@ export default function ModelMenu({ session, model, modelName, effort, running, 
     const target = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (at + (event.key === next ? 1 : -1) + items.length) % items.length
     event.preventDefault(); items[target]?.focus()
   }
+
+  const effortRow = <>
+    <div className="model-menu-title">Effort</div>
+    <div className="model-menu-efforts" role="radiogroup" aria-label="Reasoning effort" onKeyDown={event => roving(event, 'ArrowRight', 'ArrowLeft')}>
+      {efforts.map((level, index) => {
+        const checked = level === shownEffort
+        return <button key={level} type="button" role="radio" aria-checked={checked} aria-label={`${effortName(level)} effort`} tabIndex={checked || (!efforts.includes(shownEffort || '') && index === 0) ? 0 : -1} disabled={!running || !!busy}
+          className={checked ? 'selected' : ''} onClick={() => { if (!checked) void apply({ effort: level }) }}>{level}</button>
+      })}
+    </div>
+  </>
 
   return <div className="model-menu">
     <button ref={chip} type="button" className="model-menu-chip" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? menuId : undefined}
@@ -133,21 +144,18 @@ export default function ModelMenu({ session, model, modelName, effort, running, 
             </button>
           })}
         </div>
-        <div className="model-menu-title">Effort</div>
-        <div className="model-menu-efforts" role="radiogroup" aria-label="Reasoning effort" onKeyDown={event => roving(event, 'ArrowRight', 'ArrowLeft')}>
-          {efforts.map((level, index) => {
-            const checked = level === shownEffort
-            return <button key={level} type="button" role="radio" aria-checked={checked} aria-label={`${effortName(level)} effort`} tabIndex={checked || (!efforts.includes(shownEffort || '') && index === 0) ? 0 : -1} disabled={!running || !!busy}
-              className={checked ? 'selected' : ''} onClick={() => { if (!checked) void apply({ effort: level }) }}>{level}</button>
-          })}
-        </div>
+        {effortRow}
         <p className="model-menu-note" role="status">{busy ? `Applying the ${busy}…` : error || (!running ? 'Resume the chat to change its model.' : 'Applies to this chat now and to new chats in this folder; Claude Code also keeps it as its default for new sessions. Mid-conversation, the next reply rereads the history without the prompt cache.')}</p>
       </> : <>
         <div className="model-menu-title">{({ codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode', kimi: 'Kimi' } as Record<string, string>)[session.agent] || session.agent}</div>
         <p className="model-menu-note">{modelName || model || 'Model not reported yet'}{effort ? ` · ${effortName(effort)} effort` : ''}</p>
-        <p className="model-menu-note">This CLI changes its model only in its own picker, which opens in the terminal.</p>
+        {session.agent === 'codex' && <>
+          {effortRow}
+          <p className="model-menu-note" role="status">{busy ? 'Applying the effort…' : !running ? 'Resume the chat to change its effort.' : 'Effort applies to this chat now, through Codex\'s /model --reasoning.'}</p>
+        </>}
+        <p className="model-menu-note">{session.agent === 'codex' ? 'Codex changes its model only in its own picker, which opens in the terminal.' : 'This CLI changes its model only in its own picker, which opens in the terminal.'}</p>
         <button type="button" className="model-menu-action" disabled={!running} onClick={() => { close(); onOpenTerminal(); api(`/sessions/${session.id}/send`, { text: picker, paths: [] }).catch(err => setError(err instanceof Error ? err.message : String(err))) }}>Open its {picker} picker in Terminal</button>
-        {error && <p className="model-menu-note" role="status">{error}</p>}
+        {error && <p className="model-menu-note" role="alert">{error}</p>}
       </>}
     </div>}
   </div>
