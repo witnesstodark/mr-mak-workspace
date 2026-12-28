@@ -37,3 +37,22 @@ New HTML reports can begin with:
 
 The relative paths above assume a folder immediately inside `workspace/`.
 Adjust them for nested reports. All sample pages follow the same shared style.
+
+## Expand a section in an HTML report
+
+For a long report, put the short result in a `<summary>` so readers can scan
+the page before opening the evidence. Place this inside the starter's `<main>`:
+
+```html
+<details>
+  <summary>Print proof — two labels need more contrast</summary>
+  <p>The smallest labels were hard to read on the printed page.</p>
+  <h2>Next check</h2>
+  <p>Print the revised labels at actual size and compare them side by side.</p>
+</details>
+```
+
+The browser handles opening and closing. Keep links and images below the
+summary so their actions stay separate. Check that clicking or tapping the
+summary toggles the content. Tab to it and try Enter and Space. Keep the focus
+indicator visible in both themes and check that long summaries wrap at 390 px.
